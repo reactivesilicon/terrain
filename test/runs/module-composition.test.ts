@@ -9,7 +9,7 @@ import {
   ProviderExecutionError,
 } from "../../src";
 import { createContainer, createModule } from "../../src";
-import { RESERVED_MODULE_NAMES } from "../../src/validations/name-validations";
+import { RESERVED_ENTRY_NAMES, RESERVED_MODULE_NAMES } from "../../src/validations/name-validations";
 import { createGate, delay } from "../helpers";
 
 interface Logger {
@@ -22,12 +22,12 @@ interface Db {
 describe("named modules (spike)", () => {
   it("wires, exposes namespaced accessors, and infers all types", async () => {
     const Core = createModule("Core", (m) =>
-      m
-        .single("logger", (): Logger => ({ log: (msg) => `[log] ${msg}` }))
-        .singleAsync("db", async (): Promise<Db> => {
+      m.single({ logger: (): Logger => ({ log: (msg) => `[log] ${msg}` }) }).singleAsync({
+        db: async (): Promise<Db> => {
           await delay(5);
           return { ping: () => "pong" };
-        }),
+        },
+      }),
     );
 
     const app = createContainer({ parts: [Core] });
@@ -41,9 +41,9 @@ describe("named modules (spike)", () => {
   it("providers resolve earlier entries by name, fully typed", () => {
     const Mod = createModule("Mod", (m) =>
       m
-        .single("base", () => 2)
-        .single("derived", (r) => r.Mod.base() * 21)
-        .single("summary", (r) => `${r.Mod.base()}->${r.Mod.derived()}`),
+        .single({ base: () => 2 })
+        .single({ derived: (r) => r.Mod.base() * 21 })
+        .single({ summary: (r) => `${r.Mod.base()}->${r.Mod.derived()}` }),
     );
     const app = createContainer({ parts: [Mod] });
     expect(app.Mod.derived()).toBe(42);
@@ -53,13 +53,13 @@ describe("named modules (spike)", () => {
   it("cross-module wiring works through resolver namespaces", async () => {
     const Core = createModule("Core", (m) =>
       m
-        .single("logger", (): Logger => ({ log: (msg) => `core:${msg}` }))
-        .singleAsync("db", async (): Promise<Db> => ({ ping: () => "pong" })),
+        .single({ logger: (): Logger => ({ log: (msg) => `core:${msg}` }) })
+        .singleAsync({ db: async (): Promise<Db> => ({ ping: () => "pong" }) }),
     );
     const Data = createModule("Data", { uses: [Core] }, (m) =>
       m
-        .single("repo", (r) => ({ describe: () => r.Core.logger().log("repo") }))
-        .singleAsync("health", async (r) => `${r.Core.logger().log("health")}/${(await r.Core.db()).ping()}`),
+        .single({ repo: (r) => ({ describe: () => r.Core.logger().log("repo") }) })
+        .singleAsync({ health: async (r) => `${r.Core.logger().log("health")}/${(await r.Core.db()).ping()}` }),
     );
 
     const wiredOnly = createContainer({ parts: [Data] }); // Core auto-loads for wiring...
@@ -76,9 +76,9 @@ describe("named modules (spike)", () => {
 
   it("a module shared by two importers loads once", () => {
     let built = 0;
-    const Core = createModule("Core", (m) => m.single("counter", () => (built += 1)));
-    const A = createModule("A", { uses: [Core] }, (m) => m.single("a", (r) => r.Core.counter()));
-    const B = createModule("B", { uses: [Core] }, (m) => m.single("b", (r) => r.Core.counter()));
+    const Core = createModule("Core", (m) => m.single({ counter: () => (built += 1) }));
+    const A = createModule("A", { uses: [Core] }, (m) => m.single({ a: (r) => r.Core.counter() }));
+    const B = createModule("B", { uses: [Core] }, (m) => m.single({ b: (r) => r.Core.counter() }));
 
     const app = createContainer({ parts: [A, B] });
     expect(app.A.a()).toBe(1);
@@ -89,7 +89,7 @@ describe("named modules (spike)", () => {
   it("factory accessors produce fresh values; scoped views cache per scope", async () => {
     let stamps = 0;
     const Mod = createModule("Mod", (m) =>
-      m.factory("stamp", () => (stamps += 1)).scoped("ctx", () => ({ id: Math.floor(stamps * 1000) + stamps })),
+      m.factory({ stamp: () => (stamps += 1) }).scoped({ ctx: () => ({ id: Math.floor(stamps * 1000) + stamps }) }),
     );
 
     const app = createContainer({ parts: [Mod] });
@@ -109,16 +109,20 @@ describe("named modules (spike)", () => {
     let mints = 0;
     const Mod = createModule("Mod", (m) =>
       m
-        .singleAsync("db", async (): Promise<Db> => {
-          await delay(2);
-          return { ping: () => "pong" };
+        .singleAsync({
+          db: async (): Promise<Db> => {
+            await delay(2);
+            return { ping: () => "pong" };
+          },
         })
-        .factoryAsync("mint", async () => (mints += 1))
-        .single("region", () => "eu-1")
-        .scopedAsync("session", async (r) => ({
-          db: await r.Mod.db(),
-          region: r.Mod.region(),
-        })),
+        .factoryAsync({ mint: async () => (mints += 1) })
+        .single({ region: () => "eu-1" })
+        .scopedAsync({
+          session: async (r) => ({
+            db: await r.Mod.db(),
+            region: r.Mod.region(),
+          }),
+        }),
     );
 
     const app = createContainer({ parts: [Mod] });
@@ -134,14 +138,35 @@ describe("named modules (spike)", () => {
     await app.dispose();
   });
 
+  it("passes fully resolved values to async entry and override disposers", async () => {
+    const disposed: number[] = [];
+    const dispose = (value: number) => {
+      disposed.push(value);
+    };
+    const nested = () => new Promise<Promise<number>>((resolve) => resolve(Promise.resolve(42)));
+    const M = createModule("M", (m) => m.singleAsync({ value: nested }, { dispose }));
+    const fake = M.override((o) => o.withAsync({ value: async () => 7 }, { dispose }));
+
+    const original = createContainer({ parts: [M] });
+    expect(await original.M.value()).toBe(42);
+    await original.dispose();
+    const overridden = createContainer({ parts: [M, fake] });
+    expect(await overridden.M.value()).toBe(7);
+    await overridden.dispose();
+    expect(disposed).toEqual([42, 7]);
+  });
+
   it("callback scope() auto-disposes and returns the body result", async () => {
     let disposed = 0;
     const Mod = createModule("Mod", (m) =>
-      m.scoped("ctx", () => ({ id: 7 }), {
-        dispose: () => {
-          disposed += 1;
+      m.scoped(
+        { ctx: () => ({ id: 7 }) },
+        {
+          dispose: () => {
+            disposed += 1;
+          },
         },
-      }),
+      ),
     );
     const app = createContainer({ parts: [Mod] });
 
@@ -165,7 +190,7 @@ describe("named modules (spike)", () => {
   });
 
   it("scopes nest: a request scope opens transaction sub-scopes", async () => {
-    const Mod = createModule("Mod", (m) => m.scoped("ctx", () => ({})));
+    const Mod = createModule("Mod", (m) => m.scoped({ ctx: () => ({}) }));
     const app = createContainer({ parts: [Mod] });
     const request = app.scope();
     const requestCtx = request.Mod.ctx();
@@ -182,12 +207,15 @@ describe("named modules (spike)", () => {
   it("concurrent callback scopes each complete and dispose", async () => {
     let disposed = 0;
     const Mod = createModule("Mod", (m) =>
-      m.scoped("ctx", () => ({}), {
-        dispose: async () => {
-          await delay(5);
-          disposed += 1;
+      m.scoped(
+        { ctx: () => ({}) },
+        {
+          dispose: async () => {
+            await delay(5);
+            disposed += 1;
+          },
         },
-      }),
+      ),
     );
     const app = createContainer({ parts: [Mod] });
 
@@ -208,14 +236,15 @@ describe("named modules (spike)", () => {
     const events: string[] = [];
     const txDisposerGate = createGate();
     const Mod = createModule("Mod", (m) =>
-      m
-        .single("pool", () => ({}), { dispose: () => void events.push("pool disposed") })
-        .scoped("tx", (r) => (r.Mod.pool(), {}), {
+      m.single({ pool: () => ({}) }, { dispose: () => void events.push("pool disposed") }).scoped(
+        { tx: (r) => (r.Mod.pool(), {}) },
+        {
           dispose: async () => {
             await txDisposerGate.opened;
             events.push("tx disposed");
           },
-        }),
+        },
+      ),
     );
     const app = createContainer({ parts: [Mod] });
 
@@ -239,9 +268,12 @@ describe("named modules (spike)", () => {
       }
     }
     const Infra = createModule("Infra", (m) =>
-      m.single("lifecycle", () => new Lifecycle((): Promise<void> => app.dispose()), {
-        dispose: (lifecycle) => lifecycle.shutdown(),
-      }),
+      m.single(
+        { lifecycle: () => new Lifecycle((): Promise<void> => app.dispose()) },
+        {
+          dispose: (lifecycle) => lifecycle.shutdown(),
+        },
+      ),
     );
     const app = createContainer({ parts: [Infra] });
     const lifecycle = app.Infra.lifecycle();
@@ -253,15 +285,16 @@ describe("named modules (spike)", () => {
   it("a request-scope disposer that disposes the app, after an await, shuts it down without hanging", async () => {
     const events: string[] = [];
     const Mod = createModule("Mod", (m) =>
-      m
-        .single("pool", () => ({}), { dispose: () => void events.push("pool disposed") })
-        .scoped("tx", () => ({}), {
+      m.single({ pool: () => ({}) }, { dispose: () => void events.push("pool disposed") }).scoped(
+        { tx: () => ({}) },
+        {
           dispose: async (): Promise<void> => {
             await Promise.resolve();
             await app.dispose();
             events.push("tx disposed");
           },
-        }),
+        },
+      ),
     );
     const app = createContainer({ parts: [Mod] });
     app.Mod.pool();
@@ -272,10 +305,10 @@ describe("named modules (spike)", () => {
   });
 
   it("two versions of a same-named module coexist when used by different importers", () => {
-    const CoreV1 = createModule("Core", (m) => m.single("version", () => "v1"));
-    const CoreV2 = createModule("Core", (m) => m.single("version", () => "v2"));
-    const A = createModule("A", { uses: [CoreV1] }, (m) => m.single("seen", (r) => r.Core.version()));
-    const B = createModule("B", { uses: [CoreV2] }, (m) => m.single("seen", (r) => r.Core.version()));
+    const CoreV1 = createModule("Core", (m) => m.single({ version: () => "v1" }));
+    const CoreV2 = createModule("Core", (m) => m.single({ version: () => "v2" }));
+    const A = createModule("A", { uses: [CoreV1] }, (m) => m.single({ seen: (r) => r.Core.version() }));
+    const B = createModule("B", { uses: [CoreV2] }, (m) => m.single({ seen: (r) => r.Core.version() }));
 
     // Each importer's r.Core resolves against ITS OWN dependency — npm-style
     // version isolation, with both Cores loaded under distinct tokens.
@@ -291,11 +324,12 @@ describe("named modules (spike)", () => {
     const events: string[] = [];
     const Mod = createModule("Mod", (m) =>
       m.singleAsync(
-        "conn",
-        async () => {
-          await delay(5);
-          events.push("connected");
-          return { close: () => events.push("closed") };
+        {
+          conn: async () => {
+            await delay(5);
+            events.push("connected");
+            return { close: () => events.push("closed") };
+          },
         },
         { eager: true, dispose: (c) => void c.close() },
       ),
@@ -313,14 +347,15 @@ describe("named modules (spike)", () => {
     let hookError: unknown = null;
     const Infra = createModule("Infra", (m) =>
       m.singleAsync(
-        "resource",
-        async () => {
-          await delay(30);
-          return {
-            close: () => {
-              throw new Error("orphan-dispose");
-            },
-          };
+        {
+          resource: async () => {
+            await delay(30);
+            return {
+              close: () => {
+                throw new Error("orphan-dispose");
+              },
+            };
+          },
         },
         { dispose: (resource) => resource.close() },
       ),
@@ -344,14 +379,14 @@ describe("named modules (spike)", () => {
   });
 
   it("accessors of a disposed container throw", async () => {
-    const Mod = createModule("Mod", (m) => m.single("x", () => 1));
+    const Mod = createModule("Mod", (m) => m.single({ x: () => 1 }));
     const app = createContainer({ parts: [Mod] });
     await app.dispose();
     expect(() => app.Mod.x()).toThrowError(DisposedContainerError);
   });
 
   it("views do not expose the engine container or tokens", async () => {
-    const Mod = createModule("Mod", (m) => m.single("x", () => 1));
+    const Mod = createModule("Mod", (m) => m.single({ x: () => 1 }));
     const app = createContainer({ parts: [Mod] });
     expect((app as Record<string, unknown>)["container"], "no engine escape hatch on the app view").toBe(undefined);
     const requestScope = app.scope();
@@ -363,10 +398,12 @@ describe("named modules (spike)", () => {
   });
 
   it("entry names must be valid identifiers, so every entry is dot-accessible", () => {
-    const attempt = () => createModule("Mod", (m) => m.single("my entry" as never, () => 1));
+    const attempt = () => createModule("Mod", (m) => m.single({ "my entry": () => 1 } as never) as never);
     expect(attempt).toThrowError(InvalidEntryNameError);
     expect(attempt).toThrowError(/must be a valid identifier/);
-    expect(() => createModule("Mod", (m) => m.single("9lives" as never, () => 1))).toThrowError(InvalidEntryNameError);
+    expect(() => createModule("Mod", (m) => m.single({ "9lives": () => 1 } as never) as never)).toThrowError(
+      InvalidEntryNameError,
+    );
     // Layer guards are framework errors, catchable like the engine's.
     try {
       attempt();
@@ -375,14 +412,111 @@ describe("named modules (spike)", () => {
     }
   });
 
+  it("a call naming several entries is rejected for untyped callers", () => {
+    expect(() => createModule("M", (m) => m.single({ a: () => 1, b: () => 2 } as never) as never)).toThrowError(
+      "A builder call on module 'M' must name exactly one entry; got 2.",
+    );
+  });
+
+  it("rejects empty registrations when the module or override is created", () => {
+    expect(() => createModule("M", (m) => m.single({} as never))).toThrowError(
+      "A builder call on module 'M' must name exactly one entry; got 0.",
+    );
+    const M = createModule("M", (m) => m.single({ a: () => 1 }));
+    expect(() => M.override((o) => o.with({} as never))).toThrowError(
+      "An override call on module 'M' must name exactly one entry; got 0.",
+    );
+  });
+
+  it("reports malformed registrations from untyped callers before resolution", () => {
+    const M = createModule("M", (m) => m.singleAsync({ value: async () => 1 }));
+    for (const entry of [null, undefined, false, "value", () => 1]) {
+      const register = () => createModule("M", (m) => m.single(entry as never));
+      expect(register).toThrowError(InvalidModuleUseError);
+      expect(register).toThrowError("A builder call on module 'M' requires a registration object.");
+      expect(() => M.override((o) => o.withAsync(entry as never))).toThrowError(InvalidModuleUseError);
+    }
+    for (const value of [null, undefined, 0, {}]) {
+      expect(() => createModule("M", (m) => m.single({ value } as never))).toThrowError(InvalidModuleUseError);
+      const replace = () => M.override((o) => o.withAsync({ value } as never));
+      expect(replace).toThrowError(InvalidModuleUseError);
+      expect(replace).toThrowError("An override call on module 'M' requires a provider function for 'value'.");
+    }
+  });
+
+  it("registers a class instance's own field and rejects a prototype-only method", async () => {
+    class Method {
+      value() {
+        return 1;
+      }
+    }
+    class Field {
+      value = () => 1;
+    }
+    expect(() => createModule("M", (m) => m.single(new Method()))).toThrowError(
+      "A builder call on module 'M' must name exactly one entry; got 0.",
+    );
+    const M = createModule("M", (m) => m.single(new Field()));
+    const app = createContainer({ parts: [M] });
+    expect(app.M.value()).toBe(1);
+    await app.dispose();
+  });
+
+  it("accepts a provider field that calls a private prototype method", async () => {
+    class Providers {
+      db = () => this.make();
+
+      private make(): Db {
+        return { ping: () => "pong" };
+      }
+    }
+
+    const M = createModule("M", (m) => m.single(new Providers()));
+    const fake = M.override((o) => o.with(new Providers()));
+    const app = createContainer({ parts: [M, fake] });
+    expect(app.M.db().ping()).toBe("pong");
+    await app.dispose();
+  });
+
+  it("captures provider methods once and calls them with their registration object", async () => {
+    const original = {
+      value(): boolean {
+        return this === original;
+      },
+    };
+    const replacement = {
+      async result(): Promise<boolean> {
+        return this === replacement;
+      },
+    };
+    const M = createModule("M", (m) => m.factory(original).singleAsync({ result: async () => false }));
+    const fake = M.override((o) => o.withAsync(replacement));
+    original.value = () => false;
+    replacement.result = async () => false;
+
+    const app = createContainer({ parts: [M, fake] });
+    expect(app.M.value()).toBe(true);
+    expect(await app.M.result()).toBe(true);
+    await app.dispose();
+  });
+
+  it("accepts a callable with its own bind property", async () => {
+    const provider = Object.assign(() => 42, { bind: false });
+    const M = createModule("M", (m) => m.single({ answer: provider }));
+    const app = createContainer({ parts: [M] });
+    expect(app.M.answer()).toBe(42);
+    await app.dispose();
+  });
+
   it("an entry named then is reserved, so a namespace is always safe to await", async () => {
-    const attempt = () => createModule("Mod", (m) => m.single("then" as never, () => 1));
+    // oxlint-disable-next-line unicorn/no-thenable -- this test is about the reserved `then`
+    const attempt = () => createModule("Mod", (m) => m.single({ then: () => 1 } as never) as never);
     expect(attempt).toThrow(InvalidEntryNameError);
     expect(attempt).toThrow(
-      "Entry name 'then' in module 'Mod' must be a valid identifier (dot-accessible) and not a reserved name (then).",
+      `Entry name 'then' in module 'Mod' must be a valid identifier (dot-accessible) and not a reserved name (${RESERVED_ENTRY_NAMES.join(", ")}).`,
     );
 
-    const Mod = createModule("Mod", (m) => m.single("value", () => 1));
+    const Mod = createModule("Mod", (m) => m.single({ value: () => 1 }));
     const app = createContainer({ parts: [Mod] });
     expect(await (async () => app.Mod)()).toBe(app.Mod);
   });
@@ -390,8 +524,10 @@ describe("named modules (spike)", () => {
   it("a throwing provider is wrapped in ProviderExecutionError naming the entry, with the original as cause", () => {
     const original = new Error("db down");
     const M = createModule("M", (m) =>
-      m.single("db", (): number => {
-        throw original;
+      m.single({
+        db: (): number => {
+          throw original;
+        },
       }),
     );
     const app = createContainer({ parts: [M] });
@@ -408,23 +544,25 @@ describe("named modules (spike)", () => {
   });
 
   it("duplicate entry names within a module are rejected at build time", () => {
-    expect(() => createModule("Dup", (m) => m.single("x", () => 1).single("x", () => 2))).toThrowError(
+    expect(() => createModule("Dup", (m) => m.single({ x: () => 1 }).single({ x: () => 2 }))).toThrowError(
       /Duplicate entry name 'x'/,
     );
   });
 
   it("duplicate module names in one container are rejected", () => {
-    const A1 = createModule("Same", (m) => m.single("x", () => 1));
-    const A2 = createModule("Same", (m) => m.single("y", () => 2));
+    const A1 = createModule("Same", (m) => m.single({ x: () => 1 }));
+    const A2 = createModule("Same", (m) => m.single({ y: () => 2 }));
     expect(() => createContainer({ parts: [A1, A2] })).toThrowError(/Duplicate module name 'Same'/);
   });
 
   it("accessors survive destructuring, on views and inside providers", async () => {
-    const Core = createModule("Core", (m) => m.single("logger", (): Logger => ({ log: (msg) => `c:${msg}` })));
+    const Core = createModule("Core", (m) => m.single({ logger: (): Logger => ({ log: (msg) => `c:${msg}` }) }));
     const Data = createModule("Data", { uses: [Core] }, (m) =>
-      m.single("repo", (r) => {
-        const { logger } = r.Core; // detached accessor inside a provider
-        return { tag: logger().log("repo") };
+      m.single({
+        repo: (r) => {
+          const { logger } = r.Core; // detached accessor inside a provider
+          return { tag: logger().log("repo") };
+        },
       }),
     );
     const app = createContainer({ parts: [Data, Core] });
@@ -439,7 +577,7 @@ describe("named modules (spike)", () => {
   it("a foreign object smuggled in as a module fails with a clear error", () => {
     const impostor = { name: "Fake" } as never;
     expect(() => createContainer({ parts: [impostor] })).toThrowError(/not a module created by createModule/);
-    expect(() => createModule("Importer", { uses: [impostor] }, (m) => m.single("x", () => 1))).toThrowError(
+    expect(() => createModule("Importer", { uses: [impostor] }, (m) => m.single({ x: () => 1 }))).toThrowError(
       /not a module created by createModule/,
     );
   });
@@ -457,14 +595,14 @@ describe("named modules (spike)", () => {
   });
 
   it("modules and overrides expose nothing internal: no tokens, no engine module, no wiring", () => {
-    const Mod = createModule("Mod", (m) => m.single("x", () => 1));
+    const Mod = createModule("Mod", (m) => m.single({ x: () => 1 }));
     const asRecord = Mod as unknown as Record<string, unknown>;
     expect(asRecord["tokenModule"], "engine module must be unreachable").toBe(undefined);
     expect(asRecord["definitionsByLocalName"], "definitions (and their tokens) must be unreachable").toBe(undefined);
     expect(asRecord["uses"], "wiring must be unreachable").toBe(undefined);
     expect(Object.isFrozen(Mod)).toBe(true);
 
-    const Fake = Mod.override((o) => o.with("x", () => 2));
+    const Fake = Mod.override((o) => o.with({ x: () => 2 }));
     const fakeAsRecord = Fake as unknown as Record<string, unknown>;
     expect(fakeAsRecord["replacements"]).toBe(undefined);
     expect(fakeAsRecord["target"]).toBe(undefined);
@@ -472,7 +610,7 @@ describe("named modules (spike)", () => {
   });
 
   it("namespaced accessor objects are frozen", () => {
-    const Mod = createModule("Mod", (m) => m.single("x", () => 1));
+    const Mod = createModule("Mod", (m) => m.single({ x: () => 1 }));
     const app = createContainer({ parts: [Mod] });
     expect(Object.isFrozen(app.Mod)).toBe(true);
     expect(Object.isFrozen(app)).toBe(true);
@@ -481,83 +619,88 @@ describe("named modules (spike)", () => {
   it("entries named like accessor internals resolve to their values", () => {
     const M = createModule("M", (m) =>
       m
-        .single("source", () => "S")
-        .single("accessorCache", () => "C")
-        .single("toString", () => "T"),
+        .single({ source: () => "S" })
+        .single({ accessorCache: () => "C" })
+        .single({ toJSON: () => "T" }),
     );
     const app = createContainer({ parts: [M] });
 
     expect(app.M.source()).toBe("S");
     expect(app.M.accessorCache()).toBe("C");
-    expect(app.M.toString()).toBe("T");
+    expect(app.M.toJSON()).toBe("T");
   });
 
-  it("an entry named __proto__ is an ordinary entry on every path", async () => {
-    const M = createModule("M", (m) =>
-      m
-        .single("__proto__", () => 42)
-        .single("viaSyncResolver", (r) => r.M.__proto__() + 1)
-        .singleAsync("viaAsyncResolver", async (r) => r.M.__proto__() + 2),
+  it.each([
+    "toString",
+    "toLocaleString",
+    "valueOf",
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+  ])("reserves %s for entries only", (name) => {
+    expect(() => createModule(name, (m) => m.single({ value: () => 1 }))).not.toThrow();
+    expect(() => createModule("M", (m) => m.single({ [name]: () => 1 } as never))).toThrow(InvalidEntryNameError);
+  });
+
+  it("an entry named __proto__ is reserved, for untyped callers in either key form", () => {
+    expect(() => createModule("Computed", (m) => m.single({ ["__proto__"]: () => 1 } as never) as never)).toThrow(
+      InvalidEntryNameError,
     );
-    const app = createContainer({ parts: [M] });
-
-    expect(app.M.__proto__()).toBe(42);
-    expect(app.M.viaSyncResolver()).toBe(43);
-    expect(await app.M.viaAsyncResolver()).toBe(44);
-    expect(app.scope().M.__proto__()).toBe(42);
-
-    const overridden = createContainer({ parts: [M, M.override((o) => o.with("__proto__", () => 7))] });
-    expect(overridden.M.viaSyncResolver()).toBe(8);
+    // The plain key sets the object's prototype, so the call names no entry.
+    expect(() => createModule("Plain", (m) => m.single({ __proto__: () => 1 } as never) as never)).toThrowError(
+      "A builder call on module 'Plain' must name exactly one entry; got 0.",
+    );
   });
 
   it("a used module's entries are not re-exported by the importer", () => {
-    const Core = createModule("Core", (m) => m.single("logger", (): Logger => ({ log: (s) => s })));
-    const Data = createModule("Data", { uses: [Core] }, (m) => m.single("repo", () => ({})));
+    const Core = createModule("Core", (m) => m.single({ logger: (): Logger => ({ log: (s) => s }) }));
+    const Data = createModule("Data", { uses: [Core] }, (m) => m.single({ repo: () => ({}) }));
     const app = createContainer({ parts: [Data] });
     expect((app.Data as Record<string, unknown>)["logger"]).toBeUndefined();
   });
 
   it("module names may be any identifier except the reserved view-method names", () => {
     for (const reservedModuleName of RESERVED_MODULE_NAMES) {
-      expect(() => createModule(reservedModuleName as never, (m) => m.single("x", () => 1))).toThrowError(
+      expect(() => createModule(reservedModuleName as never, (m) => m.single({ x: () => 1 }))).toThrowError(
         InvalidModuleNameError,
       );
     }
-    expect(() => createModule("9Lives" as never, (m) => m.single("x", () => 1))).toThrowError(InvalidModuleNameError);
-    expect(() => createModule("My Mod" as never, (m) => m.single("x", () => 1))).toThrowError(InvalidModuleNameError);
-    expect(() => createModule("infra", (m) => m.single("x", () => 1))).not.toThrow();
-    expect(() => createModule("userService", (m) => m.single("x", () => 1))).not.toThrow();
+    expect(() => createModule("9Lives" as never, (m) => m.single({ x: () => 1 }))).toThrowError(InvalidModuleNameError);
+    expect(() => createModule("My Mod" as never, (m) => m.single({ x: () => 1 }))).toThrowError(InvalidModuleNameError);
+    expect(() => createModule("infra", (m) => m.single({ x: () => 1 }))).not.toThrow();
+    expect(() => createModule("userService", (m) => m.single({ x: () => 1 }))).not.toThrow();
   });
 
   it("compile-time: reserved view-method module names are rejected; other identifiers allowed", () => {
     void function compileOnly() {
-      createModule("infra", (m) => m.single("x", () => 1));
+      createModule("infra", (m) => m.single({ x: () => 1 }));
       // @ts-expect-error 'start' is a reserved view-method name
-      createModule("start", (m) => m.single("x", () => 1));
+      createModule("start", (m) => m.single({ x: () => 1 }));
       // @ts-expect-error 'dispose' is a reserved view-method name
-      createModule("dispose", (m) => m.single("x", () => 1));
+      createModule("dispose", (m) => m.single({ x: () => 1 }));
     };
     expect(true).toBe(true);
   });
 
   it("the reserved module names equal the container view's own method names", () => {
-    const M = createModule("M", (m) => m.single("x", () => 1));
+    const M = createModule("M", (m) => m.single({ x: () => 1 }));
     const app = createContainer({ parts: [M] });
     const methodKeys = Object.keys(app).filter((key) => typeof (app as Record<string, unknown>)[key] === "function");
     expect(new Set(methodKeys)).toEqual(new Set(RESERVED_MODULE_NAMES));
   });
 
   it("using a module that bears the importer's own name is rejected", () => {
-    const Impostor = createModule("Importer", (m) => m.single("x", () => 1));
-    expect(() => createModule("Importer", { uses: [Impostor] }, (m) => m.single("y", () => 2))).toThrowError(
+    const Impostor = createModule("Importer", (m) => m.single({ x: () => 1 }));
+    expect(() => createModule("Importer", { uses: [Impostor] }, (m) => m.single({ y: () => 2 }))).toThrowError(
       /cannot use a module bearing its own name/,
     );
   });
 
   it("two used modules with the same name are rejected", () => {
-    const A1 = createModule("Same", (m) => m.single("x", () => 1));
-    const A2 = createModule("Same", (m) => m.single("y", () => 2));
-    expect(() => createModule("Importer", { uses: [A1, A2] }, (m) => m.single("z", () => 3))).toThrowError(
+    const A1 = createModule("Same", (m) => m.single({ x: () => 1 }));
+    const A2 = createModule("Same", (m) => m.single({ y: () => 2 }));
+    expect(() => createModule("Importer", { uses: [A1, A2] }, (m) => m.single({ z: () => 3 }))).toThrowError(
       /Duplicate used module name 'Same'/,
     );
   });
@@ -565,15 +708,17 @@ describe("named modules (spike)", () => {
   it("an override replaces a provider transparently for all consumers", async () => {
     let realRan = 0;
     const Infra = createModule("Infra", (m) =>
-      m.single("logger", (): Logger => {
-        realRan += 1;
-        return { log: (msg) => `real:${msg}` };
+      m.single({
+        logger: (): Logger => {
+          realRan += 1;
+          return { log: (msg) => `real:${msg}` };
+        },
       }),
     );
     const Domain = createModule("Domain", { uses: [Infra] }, (m) =>
-      m.single("greet", (r) => ({ run: () => r.Infra.logger().log("hi") })),
+      m.single({ greet: (r) => ({ run: () => r.Infra.logger().log("hi") }) }),
     );
-    const FakeInfra = Infra.override((o) => o.with("logger", (): Logger => ({ log: (msg) => `fake:${msg}` })));
+    const FakeInfra = Infra.override((o) => o.with({ logger: (): Logger => ({ log: (msg) => `fake:${msg}` }) }));
 
     // Infra is not even exposed — overriding transitive wiring works.
     const app = createContainer({ parts: [Domain, FakeInfra] });
@@ -586,20 +731,22 @@ describe("named modules (spike)", () => {
     const events: string[] = [];
     const Infra = createModule("Infra", (m) =>
       m.singleAsync(
-        "db",
-        async (): Promise<Db> => {
-          events.push("real-connect");
-          return { ping: () => "real" };
+        {
+          db: async (): Promise<Db> => {
+            events.push("real-connect");
+            return { ping: () => "real" };
+          },
         },
         { eager: true },
       ),
     );
     const FakeInfra = Infra.override((o) =>
       o.withAsync(
-        "db",
-        async (): Promise<Db> => {
-          events.push("fake-connect");
-          return { ping: () => "fake" };
+        {
+          db: async (): Promise<Db> => {
+            events.push("fake-connect");
+            return { ping: () => "fake" };
+          },
         },
         { eager: true, dispose: () => void events.push("fake-closed") },
       ),
@@ -616,18 +763,21 @@ describe("named modules (spike)", () => {
     const events: string[] = [];
     const Infra = createModule("Infra", (m) =>
       m.singleAsync(
-        "db",
-        async (): Promise<Db> => {
-          events.push("real-connect");
-          return { ping: () => "real" };
+        {
+          db: async (): Promise<Db> => {
+            events.push("real-connect");
+            return { ping: () => "real" };
+          },
         },
         { eager: true, dispose: () => void events.push("real-closed") },
       ),
     );
     const FakeInfra = Infra.override((o) =>
-      o.withAsync("db", async (): Promise<Db> => {
-        events.push("fake-connect");
-        return { ping: () => "fake" };
+      o.withAsync({
+        db: async (): Promise<Db> => {
+          events.push("fake-connect");
+          return { ping: () => "fake" };
+        },
       }),
     );
     const app = createContainer({ parts: [Infra, FakeInfra] });
@@ -641,8 +791,8 @@ describe("named modules (spike)", () => {
   });
 
   it("override keeps the original lifetime: a scoped entry stays scoped", async () => {
-    const Mod = createModule("Mod", (m) => m.scoped("ctx", () => ({ kind: "real" })));
-    const Fake = Mod.override((o) => o.with("ctx", () => ({ kind: "fake" })));
+    const Mod = createModule("Mod", (m) => m.scoped({ ctx: () => ({ kind: "real" }) }));
+    const Fake = Mod.override((o) => o.with({ ctx: () => ({ kind: "fake" }) }));
     const app = createContainer({ parts: [Mod, Fake] });
     const s1 = app.scope();
     const s2 = app.scope();
@@ -655,8 +805,8 @@ describe("named modules (spike)", () => {
   });
 
   it("an override provider may resolve the module's other entries", () => {
-    const Mod = createModule("Mod", (m) => m.single("base", () => 10).single("derived", (r) => r.Mod.base() * 2));
-    const Fake = Mod.override((o) => o.with("derived", (r) => r.Mod.base() + 1));
+    const Mod = createModule("Mod", (m) => m.single({ base: () => 10 }).single({ derived: (r) => r.Mod.base() * 2 }));
+    const Fake = Mod.override((o) => o.with({ derived: (r) => r.Mod.base() + 1 }));
     const app = createContainer({ parts: [Mod, Fake] });
     expect(app.Mod.derived()).toBe(11);
   });
@@ -667,12 +817,13 @@ describe("named modules (spike)", () => {
     let opened = 0;
     const Infra = createModule("Infra", (m) =>
       m.factoryAsync(
-        "conn",
-        async () => {
-          opened += 1;
-          const name = `conn${opened}`;
-          if (opened === 3) await openerGate.opened;
-          return name;
+        {
+          conn: async () => {
+            opened += 1;
+            const name = `conn${opened}`;
+            if (opened === 3) await openerGate.opened;
+            return name;
+          },
         },
         { disposeUnclaimed: (conn) => void closed.push(conn) },
       ),
@@ -690,88 +841,109 @@ describe("named modules (spike)", () => {
     expect(closed, "claimed connections are the caller's; only the unclaimed one is closed").toEqual(["conn3"]);
   });
 
-  it("a module builder used after createModule returned throws instead of dropping the entry", () => {
-    let capturedBuilder: { single(name: string, provider: () => number): unknown } | undefined;
-    createModule("M", (m) => {
-      capturedBuilder = m;
-      return m.single("a", () => 1);
+  it("checks that a builder is open before inspecting a registration", () => {
+    const lateCalls: ((entry: never) => unknown)[] = [];
+    const M = createModule("M", (m) => {
+      lateCalls.push(m.single, m.scoped, m.factory, m.singleAsync, m.scopedAsync, m.factoryAsync);
+      return m.single({ count: () => 1 }).singleAsync({ total: async () => 1 });
+    });
+    M.override((o) => {
+      lateCalls.push(o.with, o.withAsync);
+      return o.with({ count: () => 2 });
     });
 
-    expect(() => capturedBuilder!.single("late", () => 2)).toThrowError(InvalidModuleUseError);
-    expect(() => capturedBuilder!.single("late", () => 2)).toThrowError(
+    const entry = {
+      get count(): never {
+        throw new Error("registration was inspected");
+      },
+    };
+    for (const call of lateCalls) {
+      expect(() => call(entry as never)).toThrowError(InvalidModuleUseError);
+    }
+  });
+
+  it("a module builder used after createModule returned throws instead of dropping the entry", () => {
+    let capturedBuilder: { single(entry: Record<string, () => number>): unknown } | undefined;
+    createModule("M", (m) => {
+      capturedBuilder = m;
+      return m.single({ a: () => 1 });
+    });
+
+    expect(() => capturedBuilder!.single({ late: () => 2 })).toThrowError(InvalidModuleUseError);
+    expect(() => capturedBuilder!.single({ late: () => 2 })).toThrowError(
       "Module 'M' is already created; register its entries in the chain its setup returns.",
     );
 
     // sealed even when setup itself failed
-    let builderOfFailedSetup: { single(name: string, provider: () => number): unknown } | undefined;
+    let builderOfFailedSetup: { single(entry: Record<string, () => number>): unknown } | undefined;
     expect(() =>
       createModule("Failed", (m) => {
         builderOfFailedSetup = m;
         throw new Error("setup failed");
       }),
     ).toThrowError("setup failed");
-    expect(() => builderOfFailedSetup!.single("late", () => 2)).toThrowError(InvalidModuleUseError);
+    expect(() => builderOfFailedSetup!.single({ late: () => 2 })).toThrowError(InvalidModuleUseError);
   });
 
   it("an override builder used after override() returned throws, leaving the override unchanged", () => {
-    const M = createModule("M", (m) => m.single("a", () => "real a").single("b", () => "real b"));
-    let capturedBuilder: { with(name: string, provider: () => string): unknown } | undefined;
+    const M = createModule("M", (m) => m.single({ a: () => "real a" }).single({ b: () => "real b" }));
+    let capturedBuilder: { with(entry: Record<string, () => string>): unknown } | undefined;
     const fake = M.override((o) => {
       capturedBuilder = o;
-      return o.with("a", () => "fake a");
+      return o.with({ a: () => "fake a" });
     });
 
-    expect(() => capturedBuilder!.with("b", () => "fake b")).toThrowError(
+    expect(() => capturedBuilder!.with({ b: () => "fake b" })).toThrowError(
       "Override of module 'M' is already created; add its replacements in the chain its callback returns.",
     );
     expect(createContainer({ parts: [M, fake] }).M.b()).toBe("real b");
 
     // sealed even when the callback itself failed
-    let builderOfFailedOverride: { with(name: string, provider: () => string): unknown } | undefined;
+    let builderOfFailedOverride: { with(entry: Record<string, () => string>): unknown } | undefined;
     expect(() =>
       M.override((o) => {
         builderOfFailedOverride = o;
         throw new Error("callback failed");
       }),
     ).toThrowError("callback failed");
-    expect(() => builderOfFailedOverride!.with("b", () => "fake b")).toThrowError(
+    expect(() => builderOfFailedOverride!.with({ b: () => "fake b" })).toThrowError(
       "Override of module 'M' is already created; add its replacements in the chain its callback returns.",
     );
   });
 
   it("override misuse is rejected loudly", () => {
-    const Mod = createModule("Mod", (m) => m.single("x", () => 1).scoped("ctx", () => ({})));
+    const Mod = createModule("Mod", (m) => m.single({ x: () => 1 }).scoped({ ctx: () => ({}) }));
     // unused override (target not in the wiring)
-    const Other = createModule("Other", (m) => m.single("y", () => 2));
-    const fake = Mod.override((o) => o.with("x", () => 9));
+    const Other = createModule("Other", (m) => m.single({ y: () => 2 }));
+    const fake = Mod.override((o) => o.with({ x: () => 9 }));
     expect(() => createContainer({ parts: [Other, fake] })).toThrowError(/not part of this container's wiring/);
     // empty override
     expect(() => Mod.override((o) => o)).toThrowError(/replaces nothing/);
     // duplicate replacement of one entry
-    expect(() => Mod.override((o) => o.with("x", () => 1).with("x", () => 2))).toThrowError(
+    expect(() => Mod.override((o) => o.with({ x: () => 1 }).with({ x: () => 2 }))).toThrowError(
       /already replaces entry 'x'/,
     );
     // eager on a non-singleton original
-    expect(() => Mod.override((o) => o.with("ctx", () => ({}), { eager: true } as never))).toThrowError(
+    expect(() => Mod.override((o) => o.with({ ctx: () => ({}) }, { eager: true } as never))).toThrowError(
       /cannot be eager/,
     );
     // runtime backstops for untyped callers (compile errors otherwise)
-    expect(() => Mod.override((o) => o.with("ghost" as never, (() => 1) as never))).toThrowError(
+    expect(() => Mod.override((o) => o.with({ ghost: (() => 1) as never } as never) as never)).toThrowError(
       /unknown entry 'ghost'/,
     );
-    expect(() => Mod.override((o) => o.withAsync("x" as never, (async () => 1) as never))).toThrowError(
+    expect(() => Mod.override((o) => o.withAsync({ x: (async () => 1) as never } as never) as never)).toThrowError(
       /is sync; use the matching override method/,
     );
   });
 
   it("an entry replaced by more than one override in a container is rejected, in either order", () => {
     const Infra = createModule("Infra", (m) =>
-      m.single("logger", () => "real logger").single("clock", () => "real clock"),
+      m.single({ logger: () => "real logger" }).single({ clock: () => "real clock" }),
     );
-    const fakeA = Infra.override((o) => o.with("logger", () => "fake A"));
-    const fakeB = Infra.override((o) => o.with("logger", () => "fake B"));
-    const fakeLoggerAndClock = Infra.override((o) => o.with("logger", () => "fake").with("clock", () => "fake"));
-    const fakeClock = Infra.override((o) => o.with("clock", () => "fake clock"));
+    const fakeA = Infra.override((o) => o.with({ logger: () => "fake A" }));
+    const fakeB = Infra.override((o) => o.with({ logger: () => "fake B" }));
+    const fakeLoggerAndClock = Infra.override((o) => o.with({ logger: () => "fake" }).with({ clock: () => "fake" }));
+    const fakeClock = Infra.override((o) => o.with({ clock: () => "fake clock" }));
     const expectDuplicateReplacement = (createApp: () => unknown, entry: string) => {
       expect(createApp).toThrowError(InvalidModuleUseError);
       expect(createApp).toThrowError(`Entry '${entry}' is replaced by more than one override`);
@@ -786,27 +958,27 @@ describe("named modules (spike)", () => {
 
   it("overrides of different entries of one module combine", () => {
     const Infra = createModule("Infra", (m) =>
-      m.single("logger", () => "real logger").single("clock", () => "real clock"),
+      m.single({ logger: () => "real logger" }).single({ clock: () => "real clock" }),
     );
-    const fakeLogger = Infra.override((o) => o.with("logger", () => "fake logger"));
-    const fakeClock = Infra.override((o) => o.with("clock", () => "fake clock"));
+    const fakeLogger = Infra.override((o) => o.with({ logger: () => "fake logger" }));
+    const fakeClock = Infra.override((o) => o.with({ clock: () => "fake clock" }));
 
     const app = createContainer({ parts: [Infra, fakeLogger, fakeClock] });
     expect([app.Infra.logger(), app.Infra.clock()]).toEqual(["fake logger", "fake clock"]);
   });
 
   it("overrides of two same-named module versions don't collide", () => {
-    const CoreV1 = createModule("Core", (m) => m.single("version", () => "v1"));
-    const CoreV2 = createModule("Core", (m) => m.single("version", () => "v2"));
-    const A = createModule("A", { uses: [CoreV1] }, (m) => m.single("seen", (r) => r.Core.version()));
-    const B = createModule("B", { uses: [CoreV2] }, (m) => m.single("seen", (r) => r.Core.version()));
+    const CoreV1 = createModule("Core", (m) => m.single({ version: () => "v1" }));
+    const CoreV2 = createModule("Core", (m) => m.single({ version: () => "v2" }));
+    const A = createModule("A", { uses: [CoreV1] }, (m) => m.single({ seen: (r) => r.Core.version() }));
+    const B = createModule("B", { uses: [CoreV2] }, (m) => m.single({ seen: (r) => r.Core.version() }));
 
     const app = createContainer({
       parts: [
         A,
         B,
-        CoreV1.override((o) => o.with("version", () => "fake v1")),
-        CoreV2.override((o) => o.with("version", () => "fake v2")),
+        CoreV1.override((o) => o.with({ version: () => "fake v1" })),
+        CoreV2.override((o) => o.with({ version: () => "fake v2" })),
       ],
     });
     expect([app.A.seen(), app.B.seen()]).toEqual(["fake v1", "fake v2"]);
@@ -815,10 +987,10 @@ describe("named modules (spike)", () => {
   it("async factory and scoped entries can be overridden, lifetimes preserved", async () => {
     let fakes = 0;
     const Mod = createModule("Mod", (m) =>
-      m.factoryAsync("mint", async () => -1).scopedAsync("session", async () => ({ kind: "real" })),
+      m.factoryAsync({ mint: async () => -1 }).scopedAsync({ session: async () => ({ kind: "real" }) }),
     );
     const Fake = Mod.override((o) =>
-      o.withAsync("mint", async () => (fakes += 1)).withAsync("session", async () => ({ kind: "fake" })),
+      o.withAsync({ mint: async () => (fakes += 1) }).withAsync({ session: async () => ({ kind: "fake" }) }),
     );
     const app = createContainer({ parts: [Mod, Fake] });
     expect(await app.Mod.mint()).toBe(1);
@@ -833,17 +1005,17 @@ describe("named modules (spike)", () => {
 
   it("compile-time: overrides are constrained by the original module", () => {
     const Mod = createModule("Mod", (m) =>
-      m.single("count", () => 1).singleAsync("db", async (): Promise<Db> => ({ ping: () => "p" })),
+      m.single({ count: () => 1 }).singleAsync({ db: async (): Promise<Db> => ({ ping: () => "p" }) }),
     );
     void function compileOnly() {
       Mod.override((o) =>
         o
           // @ts-expect-error unknown entry cannot be overridden
-          .with("nope", () => 1)
+          .with({ nope: () => 1 })
           // @ts-expect-error value type must match the original
-          .with("count", () => "string")
+          .with({ count: () => "string" })
           // @ts-expect-error async entries need withAsync
-          .with("db", () => ({ ping: () => "p" })),
+          .with({ db: () => ({ ping: () => "p" }) }),
       );
     };
     expect(true).toBe(true);
@@ -852,35 +1024,41 @@ describe("named modules (spike)", () => {
   it("compile-time: the name-first surface rejects misuse", () => {
     const Core = createModule("Core", (m) =>
       m
-        .single("logger", (): Logger => ({ log: (s) => s }))
-        .singleAsync("db", async (): Promise<Db> => ({ ping: () => "pong" })),
+        .single({ logger: (): Logger => ({ log: (s) => s }) })
+        .singleAsync({ db: async (): Promise<Db> => ({ ping: () => "pong" }) }),
     );
     // Never executed — typecheck:test fails if any of these stops erroring.
     void function compileOnly() {
       createModule("T1", (m) =>
         m
-          .single("a", (r) => {
-            // @ts-expect-error forward reference: "b" is not registered yet
-            void r.T1.b;
-            return 1;
+          .single({
+            a: (r) => {
+              // @ts-expect-error forward reference: "b" is not registered yet
+              void r.T1.b;
+              return 1;
+            },
           })
-          .single("b", () => 2),
+          .single({ b: () => 2 }),
       );
       createModule("T2", { uses: [Core] }, (m) =>
-        m.single("svc", (r) => {
-          // @ts-expect-error a sync provider sees no async entries of a used module
-          void r.Core.db;
-          // @ts-expect-error an entry cannot reference itself (not registered yet)
-          void r.T2.svc;
-          return r.Core.logger();
+        m.single({
+          svc: (r) => {
+            // @ts-expect-error a sync provider sees no async entries of a used module
+            void r.Core.db;
+            // @ts-expect-error an entry cannot reference itself (not registered yet)
+            void r.T2.svc;
+            return r.Core.logger();
+          },
         }),
       );
       createModule("T3", (m) =>
-        m.single("ok", (r) => {
-          // @ts-expect-error no uses declared: foreign namespaces are invisible
-          void r.Core;
-          void r;
-          return 1;
+        m.single({
+          ok: (r) => {
+            // @ts-expect-error no uses declared: foreign namespaces are invisible
+            void r.Core;
+            void r;
+            return 1;
+          },
         }),
       );
       const app = createContainer({ parts: [Core] });
@@ -897,8 +1075,10 @@ describe("named modules (spike)", () => {
 
   it("late resolution through a stashed named resolver fails loudly after unload", async () => {
     // The engine's guarantees flow through: the named layer is a facade.
-    const Core = createModule("Core", (m) => m.single("x", () => 1));
-    const Lazy = createModule("Lazy", { uses: [Core] }, (m) => m.single("poker", (r) => ({ poke: () => r.Core.x() })));
+    const Core = createModule("Core", (m) => m.single({ x: () => 1 }));
+    const Lazy = createModule("Lazy", { uses: [Core] }, (m) =>
+      m.single({ poker: (r) => ({ poke: () => r.Core.x() }) }),
+    );
     const app = createContainer({ parts: [Lazy] });
     const poker = app.Lazy.poker();
     expect(poker.poke()).toBe(1);

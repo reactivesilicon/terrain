@@ -101,13 +101,15 @@ export class ModuleEntryDefinitions {
     this.#moduleName = moduleName;
   }
 
-  register(definition: ModuleEntryDefinition): void {
+  assertOpen(): void {
     if (this.#sealed) {
       throw new InvalidModuleUseError(
         `Module '${this.#moduleName}' is already created; register its entries in the chain its setup returns.`,
       );
     }
+  }
 
+  register(definition: ModuleEntryDefinition): void {
     assertEntryName(definition.entryName, this.#moduleName);
 
     if (this.#definitionsByEntryName.has(definition.entryName)) {
@@ -124,6 +126,31 @@ export class ModuleEntryDefinitions {
   registeredDefinitions(): IterableIterator<ModuleEntryDefinition> {
     return this.#definitionsByEntryName.values();
   }
+}
+
+// Binding preserves the call signature but drops properties on the original function.
+type BoundProvider<Provider> = Provider extends (...args: infer Args) => infer Value ? (...args: Args) => Value : never;
+
+// The types allow exactly one key; this backstops untyped callers, including a
+// plain `{ __proto__: … }` key, which sets the prototype instead of adding one.
+export function onlyEntryOf<Entry extends object>(
+  entry: Entry,
+  callDescription: string,
+): [keyof Entry & ModuleEntryName, BoundProvider<Entry[keyof Entry & ModuleEntryName]>] {
+  if (entry === null || typeof entry !== "object") {
+    throw new InvalidModuleUseError(`${callDescription} requires a registration object.`);
+  }
+  const entryNames = Object.keys(entry);
+  if (entryNames.length !== 1) {
+    throw new InvalidModuleUseError(`${callDescription} must name exactly one entry; got ${entryNames.length}.`);
+  }
+  const entryName = entryNames[0]! as keyof Entry & ModuleEntryName;
+  const provider = entry[entryName];
+  if (typeof provider !== "function") {
+    throw new InvalidModuleUseError(`${callDescription} requires a provider function for '${entryName}'.`);
+  }
+  // A callable can shadow its own bind method.
+  return [entryName, Function.prototype.bind.call(provider, entry)];
 }
 
 export function bundleModuleEntryDefinitionWithToken(

@@ -1,10 +1,7 @@
-// Caveats, documented:
-// - Go-to-definition on r.Infra.logger lands on a mapped type, not the
-//   provider — inherent to computed accessor types.
-// - The chain is the contract: capturing `m` and registering imperatively
-//   (e.g. inside an if) registers at runtime but is invisible to the types;
-//   once setup returns, the builder is sealed and throws. Keep setup a single
-//   returned chain.
+// Caveat, documented: the chain is the contract. Capturing `m` and registering
+// imperatively (e.g. inside an if) registers at runtime but is invisible to the
+// types; once setup returns, the builder is sealed and throws. Keep setup a
+// single returned chain.
 
 import { Container } from "../container/container";
 import { InvalidModuleUseError } from "../errors";
@@ -24,6 +21,7 @@ import {
   ModuleEntryDefinitions,
   type ModuleEntryDefinitionWithToken,
   type ModuleEntryName,
+  onlyEntryOf,
   type SyncModuleEntryProvider,
 } from "./module-entry-definitions";
 import {
@@ -57,15 +55,19 @@ export type { ComposedModule } from "./composed-module";
 export type { ModuleOverride } from "./module-override/module-override";
 
 function makeBuilder<ModuleName extends ComposedModuleName, ModuleEntries extends ModuleEntryMap>(
+  moduleName: string,
   moduleEntryDefinitions: ModuleEntryDefinitions,
 ): ComposedModuleBuilder<string, UsedModules, ModuleEntries> {
+  const callDescription = `A builder call on module '${moduleName}'`;
+
   const addSync =
     (lifetime: Lifetime) =>
     (
-      entryName: ModuleEntryName,
-      provider: SyncModuleEntryProvider<ModuleName, ModuleEntries, typeof entryName>,
+      entry: Readonly<Record<ModuleEntryName, SyncModuleEntryProvider<ModuleName, ModuleEntries, ModuleEntryName>>>,
       options?: ErasedDefinitionOptions,
     ) => {
+      moduleEntryDefinitions.assertOpen();
+      const [entryName, provider] = onlyEntryOf(entry, callDescription);
       moduleEntryDefinitions.register({
         entryName: entryName,
         lifetime: lifetime,
@@ -79,10 +81,11 @@ function makeBuilder<ModuleName extends ComposedModuleName, ModuleEntries extend
   const addAsync =
     (lifetime: Lifetime) =>
     (
-      entryName: ModuleEntryName,
-      provider: AsyncModuleEntryProvider<ModuleName, ModuleEntries, typeof entryName>,
+      entry: Readonly<Record<ModuleEntryName, AsyncModuleEntryProvider<ModuleName, ModuleEntries, ModuleEntryName>>>,
       options?: ErasedDefinitionOptions,
     ) => {
+      moduleEntryDefinitions.assertOpen();
+      const [entryName, provider] = onlyEntryOf(entry, callDescription);
       moduleEntryDefinitions.register({
         entryName: entryName,
         lifetime: lifetime,
@@ -143,7 +146,7 @@ export function createModule(
   assertNoNamespaceCollisions(moduleName, usedModuleInternals);
 
   const moduleEntryDefinitions = new ModuleEntryDefinitions(moduleName);
-  const composedModuleBuilder = makeBuilder<typeof moduleName, ModuleEntryMap>(moduleEntryDefinitions);
+  const composedModuleBuilder = makeBuilder<typeof moduleName, ModuleEntryMap>(moduleName, moduleEntryDefinitions);
   try {
     setup(composedModuleBuilder);
   } finally {

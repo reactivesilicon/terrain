@@ -42,10 +42,34 @@ Most container libraries resolve by a token or string key (a service-locator cal
 terrain exposes **module and entry names** as typed namespaces; tokens exist only as an
 internal implementation currency you never touch.
 
-- **You get:** call sites with no token plumbing and no casts; an entry's type is
-  exactly its provider's return type, and that type appears everywhere the entry is used.
-- **You pay:** "go to definition" on an accessor lands on a computed (mapped) type, not
-  the provider — inherent to deriving the surface from types.
+- **You get:** call sites with no token plumbing or casts. An entry's type comes from
+  its provider's return type and appears everywhere the entry is used. Async accessors
+  return a promise of the fully resolved value, and disposers receive that value directly.
+- **You pay:** an entry is registered as a one-key object, `m.single({ logger: provider })`,
+  not as a string name. The key is what lets "go to definition" on an accessor land on the
+  registration line: a string literal type has no source location, a written key does.
+
+If a generic provider's result depends on the resolver, register its property
+inline so TypeScript can infer the result for that module.
+
+```ts
+const providers = {
+  names<T extends object>(source: T) {
+    const keys: (keyof T)[] = [];
+    for (const key in source) keys.push(key);
+    return keys;
+  },
+};
+
+const Infra = createModule("Infra", (m) => m.single({ names: providers.names }));
+const app = createContainer({ parts: [Infra] });
+const names = app.Infra.names(); // "Infra"[]
+```
+
+Passing the whole object to `m.single(providers)` can lose that inference.
+In a generic helper, `provide: () => T` preserves the return type. If the helper
+accepts `P extends () => Db`, use `{ db: () => provide() }` because `P` can have
+additional overloads.
 
 ### Type-driven, with runtime backstops
 
@@ -150,9 +174,12 @@ Properties terrain enforces, beyond resolving values:
   teardown to finish. "Which disposer is running" comes from `AsyncLocalStorage`.
 - **Tree disposal semantics** — disposing a container invalidates its whole subtree;
   a disposed container throws on use.
-- **Name safety** — module and entry names are validated to identifiers (reserved view
-  names excluded for modules, and `then` for entries, so a namespace is never mistaken for
-  a promise); no name can collide with internal machinery or built-in object properties.
+- **Name safety** — module and entry names must be identifiers. Modules reserve the view
+  methods `scope`, `start` and `dispose`. Entries reserve `then` to prevent promise
+  assimilation and `__proto__` because a plain object literal can set the prototype
+  instead of creating an own property. Entries also reserve `toString`, `toLocaleString`,
+  `valueOf`, `constructor`, `hasOwnProperty`, `isPrototypeOf` and `propertyIsEnumerable`.
+  Their inherited signatures interfere with contextual typing of the resolver.
 
 ## Capabilities at a glance
 

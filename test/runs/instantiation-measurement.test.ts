@@ -91,14 +91,14 @@ class UserController {
 
 const BenchModule = createModule("Bench", (m) =>
   m
-    .single("config", () => new AppConfig("eu-west", 17))
-    .single("clock", () => new Clock(1_700_000_000))
-    .single("logger", (r) => new Logger(r.Bench.config(), r.Bench.clock()))
-    .single("db", (r) => new DbClient(r.Bench.config(), r.Bench.logger()))
-    .single("userRepo", (r) => new UserRepo(r.Bench.db()))
-    .single("auditRepo", (r) => new AuditRepo(r.Bench.db(), r.Bench.logger()))
-    .single("service", (r) => new UserService(r.Bench.userRepo(), r.Bench.auditRepo()))
-    .single("controller", (r) => new UserController(r.Bench.service(), r.Bench.logger())),
+    .single({ config: () => new AppConfig("eu-west", 17) })
+    .single({ clock: () => new Clock(1_700_000_000) })
+    .single({ logger: (r) => new Logger(r.Bench.config(), r.Bench.clock()) })
+    .single({ db: (r) => new DbClient(r.Bench.config(), r.Bench.logger()) })
+    .single({ userRepo: (r) => new UserRepo(r.Bench.db()) })
+    .single({ auditRepo: (r) => new AuditRepo(r.Bench.db(), r.Bench.logger()) })
+    .single({ service: (r) => new UserService(r.Bench.userRepo(), r.Bench.auditRepo()) })
+    .single({ controller: (r) => new UserController(r.Bench.service(), r.Bench.logger()) }),
 );
 
 interface Measurement {

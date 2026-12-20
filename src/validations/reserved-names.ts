@@ -1,7 +1,16 @@
 export const RESERVED_MODULE_NAMES = ["scope", "start", "dispose"] as const;
 export type ReservedModuleName = (typeof RESERVED_MODULE_NAMES)[number];
 
-// `await` treats any object with a callable `then` as a promise, so an entry
-// named `then` would make its namespace hang when awaited.
-export const RESERVED_ENTRY_NAMES = ["then"] as const;
+export const RESERVED_ENTRY_NAMES = [
+  "then", // A callable then would make the namespace a thenable.
+  "__proto__", // A plain object literal sets the prototype instead of adding this key.
+  // TypeScript uses the inherited Object signatures when typing these providers' resolvers.
+  "toString",
+  "toLocaleString",
+  "valueOf",
+  "constructor",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+] as const;
 export type ReservedEntryName = (typeof RESERVED_ENTRY_NAMES)[number];

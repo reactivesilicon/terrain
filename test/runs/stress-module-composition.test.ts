@@ -114,7 +114,7 @@ describe("stress: named layer random operations", () => {
                 : (r: Record<string, Record<string, () => unknown>>) =>
                     construct(deps.map((dep) => r[dep.moduleName]![dep.key]!() as Instance));
 
-            builder = builder[method]!(key as never, provider as never, options as never) as typeof builder;
+            builder = builder[method]!({ [key]: provider } as never, options as never) as typeof builder;
             ownEntries.push({ moduleName, key, mode });
           }
           return builder;

@@ -109,16 +109,16 @@ class FindUserUseCase {
 
 // A module is named, and so is each of its entries. The provider's return type
 // is the entry's type — no token or annotation needed at the call site.
-const Infra = createModule("Infra", (m) => m.single("logger", (): Logger => new ConsoleLogger()));
+const Infra = createModule("Infra", (m) => m.single({ logger: (): Logger => new ConsoleLogger() }));
 
 // Data declares that it uses Infra. Inside its providers, Infra's entries are
 // available under `r.Infra`.
 const Data = createModule("Data", { uses: [Infra] }, (m) =>
-  m.single("userRepo", (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), new Map([["1", "Ada"]]))),
+  m.single({ userRepo: (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), new Map([["1", "Ada"]])) }),
 );
 
 const UseCases = createModule("UseCases", { uses: [Data, Infra] }, (m) =>
-  m.single("findUser", (r): FindUserUseCase => new FindUserUseCase(r.Data.userRepo(), r.Infra.logger())),
+  m.single({ findUser: (r): FindUserUseCase => new FindUserUseCase(r.Data.userRepo(), r.Infra.logger()) }),
 );
 
 // Compose. Passing UseCases wires Data and Infra transitively, but only
@@ -140,31 +140,39 @@ A module groups named entries. It can only be created through `createModule` —
 ```ts
 const Infra = createModule("Infra", (m) =>
   m
-    .single("config", () => ({ databaseUrl: "postgres://localhost/app" }))
-    .single("logger", (): Logger => new ConsoleLogger()),
+    .single({ config: () => ({ databaseUrl: "postgres://localhost/app" }) })
+    .single({ logger: (): Logger => new ConsoleLogger() }),
 );
 ```
+
+**Each builder call registers one entry, written as an object key.** Go-to-definition on `app.Infra.logger` or `r.Infra.logger` lands on the key that registered it. Use one own enumerable string key per call. Keep that key required and visible in the type when passing a variable to a builder or override.
+
+Wrap overloaded providers in an arrow such as `m.single({ logger: (r) => makeLogger(r) })` so TypeScript selects the correct overload.
+
+Builders and overrides capture the provider at registration time. In a provider method, `this` refers to the registration object.
 
 **The chain is the contract.** Each builder call returns a new builder whose type carries the entries registered so far. Keep `setup` a single returned chain — that is how types accumulate. Capturing the builder and registering imperatively is a runtime escape hatch; TypeScript cannot see the entries added that way, so the public module type will not reflect them. A builder used after `createModule` has returned throws `InvalidModuleUseError` (and so does an override builder used after `override()` has returned):
 
 ```ts
 // Do this — one returned chain. `b` can resolve `a`, and both are typed.
-createModule("Infra", (m) => m.single("a", () => 1).single("b", (r) => r.Infra.a() + 1));
+createModule("Infra", (m) => m.single({ a: () => 1 }).single({ b: (r) => r.Infra.a() + 1 }));
 
 // Not this — it registers at runtime, but the module type has no `a` or `b`.
 createModule("Infra", (m) => {
-  m.single("a", () => 1);
-  m.single("b", () => 2);
+  m.single({ a: () => 1 });
+  m.single({ b: () => 2 });
   return m;
 });
 ```
 
 **Module and entry names may be any identifier, with a few reserved exceptions** (below). The type signature rejects reserved and non-identifier names at compile time; runtime backstops re-validate dynamic names (`InvalidModuleNameError`, `InvalidEntryNameError`).
 
-**Reserved names:**
+### Reserved names
 
 - **Module names `scope`, `start`, `dispose`**: module names become namespaces on the container view, and these are the view's own methods.
 - **Entry name `then`**: `await` treats any object with a callable `then` as a promise, so a namespace holding such an entry would hang when awaited.
+- **Entry name `__proto__`**: entries are written as object keys, and a `{ __proto__: … }` key sets the object's prototype instead of adding a key.
+- **Entry names inherited from `Object`** include `toString`, `toLocaleString`, `valueOf`, `constructor`, `hasOwnProperty`, `isPrototypeOf` and `propertyIsEnumerable`. These seven names are reserved because their inherited signatures interfere with TypeScript's inference of the provider's resolver. They remain valid module names.
 
 ## Composition with `uses`
 
@@ -172,9 +180,11 @@ A module lists the modules it depends on in `{ uses: [...] }`. Their entries the
 
 ```ts
 const Domain = createModule("Domain", { uses: [Data] }, (m) =>
-  m.single("userService", (r) => ({
-    getUser: (id: string) => r.Data.userRepo().find(id),
-  })),
+  m.single({
+    userService: (r) => ({
+      getUser: (id: string) => r.Data.userRepo().find(id),
+    }),
+  }),
 );
 ```
 
@@ -209,8 +219,8 @@ The resolver a provider receives is namespaces all the way down — one uniform 
 ```ts
 const Data = createModule("Data", { uses: [Infra] }, (m) =>
   m
-    .single("rows", () => new Map([["1", "Ada"]]))
-    .single("userRepo", (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), r.Data.rows())),
+    .single({ rows: () => new Map([["1", "Ada"]]) })
+    .single({ userRepo: (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), r.Data.rows()) }),
 );
 ```
 
@@ -220,14 +230,16 @@ const Data = createModule("Data", { uses: [Infra] }, (m) =>
 
 ```ts
 const Infra = createModule("Infra", (m) =>
-  m.single("logger", (): Logger => new ConsoleLogger()).singleAsync("config", async () => loadConfig()),
+  m.single({ logger: (): Logger => new ConsoleLogger() }).singleAsync({ config: async () => loadConfig() }),
 );
 
 createModule("Data", { uses: [Infra] }, (m) =>
-  m.single("userRepo", (r): UserRepo => {
-    r.Infra.logger(); // ok — sync entry
-    // r.Infra.config(); // type error — async entry, unreachable from a sync provider
-    return new InMemoryUserRepo(r.Infra.logger(), new Map<string, string>());
+  m.single({
+    userRepo: (r): UserRepo => {
+      r.Infra.logger(); // ok — sync entry
+      // r.Infra.config(); // type error — async entry, unreachable from a sync provider
+      return new InMemoryUserRepo(r.Infra.logger(), new Map<string, string>());
+    },
   }),
 );
 ```
@@ -241,7 +253,7 @@ Each entry has a lifetime, chosen by the builder method.
 One instance for the whole container, created on first use and cached.
 
 ```ts
-m.single("logger", (): Logger => new ConsoleLogger());
+m.single({ logger: (): Logger => new ConsoleLogger() });
 ```
 
 ```ts
@@ -253,7 +265,7 @@ app.Infra.logger() === app.Infra.logger(); // true
 A new instance on every resolution.
 
 ```ts
-m.factory("requestId", () => crypto.randomUUID());
+m.factory({ requestId: () => crypto.randomUUID() });
 ```
 
 ```ts
@@ -265,7 +277,7 @@ app.Infra.requestId() === app.Infra.requestId(); // false
 One instance per scope (see [Scopes](#scopes)).
 
 ```ts
-m.scoped("requestContext", () => new RequestContext());
+m.scoped({ requestContext: () => new RequestContext() });
 ```
 
 A scoped entry resolved on the root container caches there until the root is disposed; resolved inside a scope, each scope holds its own instance.
@@ -276,10 +288,12 @@ Async entries use the `*Async` builder methods and resolve to a `Promise`. The a
 
 ```ts
 const Infra = createModule("Infra", (m) =>
-  m.singleAsync("database", async () => {
-    const db = new Database();
-    await db.connect();
-    return db;
+  m.singleAsync({
+    database: async () => {
+      const db = new Database();
+      await db.connect();
+      return db;
+    },
   }),
 );
 
@@ -296,10 +310,13 @@ Resolution is lazy: an entry is constructed the first time it is resolved. For w
 
 ```ts
 const Infra = createModule("Infra", (m) =>
-  m.singleAsync("database", async () => connect(), {
-    eager: true,
-    dispose: (db) => db.close(),
-  }),
+  m.singleAsync(
+    { database: async () => connect() },
+    {
+      eager: true,
+      dispose: (db) => db.close(),
+    },
+  ),
 );
 
 const app = createContainer({ parts: [Infra] });
@@ -341,9 +358,12 @@ try {
 Teardown is registered per singleton or scoped entry with the `{ dispose }` option. The container disposes exactly what you registered — an instance that merely happens to have a `dispose()` method is never touched.
 
 ```ts
-m.single("pool", () => new Pool(config), {
-  dispose: (pool) => pool.end(),
-});
+m.single(
+  { pool: () => new Pool(config) },
+  {
+    dispose: (pool) => pool.end(),
+  },
+);
 ```
 
 This works with any teardown method name (`close`, `destroy`, `end`, …), and the disposer is typed to the entry's value. A disposer may be async even for a sync entry — disposal always runs in an async context:
@@ -359,9 +379,12 @@ await app.dispose();
 **Factories are different.** A factory hands out a new instance on every call, and those instances belong to the caller: the container doesn't keep them, so it never disposes an instance it handed out. Close those yourself. What a factory can register is `disposeUnclaimed`, for an instance nobody claimed: one that finishes building after its container started disposing, so it was never handed out. terrain cleans that one up:
 
 ```ts
-m.factoryAsync("db", async () => openDb(), {
-  disposeUnclaimed: (db) => closeDb(db), // only for a connection nobody received
-});
+m.factoryAsync(
+  { db: async () => openDb() },
+  {
+    disposeUnclaimed: (db) => closeDb(db), // only for a connection nobody received
+  },
+);
 
 const db = await app.Infra.db();
 try {
@@ -376,12 +399,15 @@ Disposal runs in **reverse creation order**, so dependents are torn down before 
 A disposer may call `dispose()` on its own container or scope, or on an ancestor: the call returns at once and teardown carries on, since the disposer is part of the teardown it would otherwise wait for. If that container wasn't disposing yet (a scope's disposer shutting down the app), the call starts its disposal; nobody can await that outcome, so its failures go to `onDisposeError`. This covers anything the disposer does while it is still running, including after an `await` or in an event listener it fires. Once the disposer has finished, code it left behind (a timer, say) is an outside caller and waits for teardown like one:
 
 ```ts
-m.single("server", () => startServer(), {
-  dispose: async (server): Promise<void> => {
-    await server.close();
-    await app.dispose(); // returns at once; the app's teardown continues
+m.single(
+  { server: () => startServer() },
+  {
+    dispose: async (server): Promise<void> => {
+      await server.close();
+      await app.dispose(); // returns at once; the app's teardown continues
+    },
   },
-});
+);
 ```
 
 The same holds between disposers: a disposer's `dispose()` call never waits on a disposal that is itself waiting on that disposer, so disposers that dispose each other's scopes, or each other's apps, can't deadlock. The one thing a disposer can't do is wait for something other than `dispose()` that only happens _after_ teardown finishes; that waits on itself.
@@ -395,7 +421,7 @@ class SilentLogger implements Logger {
   info(_message: string): void {}
 }
 
-const FakeInfra = Infra.override((o) => o.with("logger", (): Logger => new SilentLogger()));
+const FakeInfra = Infra.override((o) => o.with({ logger: (): Logger => new SilentLogger() }));
 
 const app = createContainer({ parts: [UseCases, FakeInfra] }); // real wiring + the fake
 app.UseCases.findUser().execute("1"); // runs against the fake logger
@@ -409,12 +435,12 @@ Several overrides can be combined, including several of the same module, as long
 
 ```ts
 const Services = createModule("Services", (m) =>
-  m.single("logger", (): Logger => new ConsoleLogger()).single("now", () => () => Date.now()),
+  m.single({ logger: (): Logger => new ConsoleLogger() }).single({ now: () => () => Date.now() }),
 );
 
-const silentLogger = Services.override((o) => o.with("logger", (): Logger => new SilentLogger()));
-const frozenTime = Services.override((o) => o.with("now", () => () => 0));
-const loudLogger = Services.override((o) => o.with("logger", (): Logger => new ConsoleLogger()));
+const silentLogger = Services.override((o) => o.with({ logger: (): Logger => new SilentLogger() }));
+const frozenTime = Services.override((o) => o.with({ now: () => () => 0 }));
+const loudLogger = Services.override((o) => o.with({ logger: (): Logger => new ConsoleLogger() }));
 
 createContainer({ parts: [Services, silentLogger, frozenTime] }); // ok: different entries
 createContainer({ parts: [Services, silentLogger, loudLogger] }); // throws: 'Services.logger' replaced twice
@@ -430,12 +456,12 @@ The type system catches the wiring mistakes it can express:
 - **Cross-module cycles are unwritable** — `uses` only accepts modules that already exist.
 - **Sync providers can't reach async entries** of their imports.
 - **Unknown module or entry names** are type errors.
-- **Reserved names** (`scope`, `start`, `dispose` for modules; `then` for entries) and **non-identifier module or entry names** are rejected before runtime.
+- **[Reserved names](#reserved-names)** and **non-identifier module or entry names** are rejected before runtime.
 
 Runtime backstops catch invalid dynamic input and lifecycle failures, each as a `DIError` subclass:
 
 - **Module names must be identifiers and not reserved view names** (`InvalidModuleNameError`).
-- **Entry names must be identifiers and not `then`** (`InvalidEntryNameError`).
+- **Entry names must be identifiers** outside the [reserved list](#reserved-names) (`InvalidEntryNameError`). A plain `{ __proto__: provider }` sets the object's prototype and leaves no entry, so it triggers `InvalidModuleUseError`.
 - **Duplicate entry and module names** are rejected (`DuplicateEntryNameError`, `DuplicateModuleNameError`).
 - **Runtime dependency cycles through escape hatches** throw `CircularDependencyError`; concurrent async cycles are detected instead of hanging.
 - **Only modules created by `createModule` are accepted** (`ForeignModuleError`).
@@ -452,12 +478,12 @@ A singleton cannot depend on a scoped entry — it would outlive the scope it ca
 
 ```ts
 const Infra = createModule("Infra", (m) =>
-  m
-    .scoped("request", () => new RequestContext())
-    .single("service", (r) => {
+  m.scoped({ request: () => new RequestContext() }).single({
+    service: (r) => {
       const request = r.Infra.request();
       return new Service(request);
-    }),
+    },
+  }),
 );
 ```
 
@@ -471,7 +497,6 @@ A provider that throws during construction is wrapped in `ProviderExecutionError
 
 - **Server-side only.** terrain needs a server runtime (Node.js ≥ 22, Bun, Deno); importing it into a browser bundle fails at build time on `node:async_hooks`.
 - **Composition is static.** `createContainer` builds a fixed graph; there is no runtime unload or hot-swap of a composed container. Build a fresh container instead (this is also the testing model — a new container per test).
-- **Go-to-definition on resolver namespace accessors (`r.Infra.logger`) lands on a mapped type**, not the provider. This is inherent to computed accessor types.
 - **The chain is the contract.** Imperative registration on a captured builder runs at runtime but is invisible to the types — keep `setup` a single returned chain.
 
 ## Error types
@@ -518,19 +543,19 @@ function createModule(name, setup): ComposedModule;
 function createModule(name, { uses }, setup): ComposedModule;
 ```
 
-`name` must be an identifier and not a reserved view name (`scope`, `start`, `dispose`); entry names must be identifiers other than `then`. `setup` receives a builder and must **return the chain**. With `{ uses }`, the used modules' entries are available in every provider resolver under their module names.
+Module and entry names must be identifiers and follow the [reserved name rules](#reserved-names). `setup` receives a builder and must **return the chain**. With `{ uses }`, the used modules' entries are available in every provider resolver under their module names.
 
-Builder methods — each takes `(entryName, provider, options?)` and returns the next builder in the chain:
+Builder methods — each takes `({ name: provider }, options?)`, one entry per call, and returns the next builder in the chain:
 
 ```ts
-m.single(name, provider, options?);       // options: { dispose?, eager? }
-m.singleAsync(name, provider, options?);  // options: { dispose?, eager? }
+m.single({ name: provider }, options?);       // options: { dispose?, eager? }
+m.singleAsync({ name: provider }, options?);  // options: { dispose?, eager? }
 
-m.factory(name, provider, options?);      // options: { disposeUnclaimed? }
-m.factoryAsync(name, provider, options?); // options: { disposeUnclaimed? }
+m.factory({ name: provider }, options?);      // options: { disposeUnclaimed? }
+m.factoryAsync({ name: provider }, options?); // options: { disposeUnclaimed? }
 
-m.scoped(name, provider, options?);       // options: { dispose? }
-m.scopedAsync(name, provider, options?);  // options: { dispose? }
+m.scoped({ name: provider }, options?);       // options: { dispose? }
+m.scopedAsync({ name: provider }, options?);  // options: { dispose? }
 ```
 
 `dispose: (instance: T) => void | Promise<void>` registers teardown for a singleton or scoped entry. `disposeUnclaimed` (factories only) cleans up an instance that finished building after its container started disposing, so nobody received it (see [Disposal](#disposal)). `eager: true` (singletons only) marks the entry for `start()`. An option that doesn't fit the entry's lifetime is a compile error.
@@ -574,8 +599,8 @@ A `ScopeView` is the same shape minus `start()` — namespaces, `scope` (scopes 
 ```ts
 const fake = SomeModule.override((o) =>
   o
-    .with(entryName, provider, options?) //      options: those of the replaced entry's lifetime
-    .withAsync(entryName, provider, options?), // options: those of the replaced entry's lifetime
+    .with({ name: provider }, options?) //      options: those of the replaced entry's lifetime
+    .withAsync({ name: provider }, options?), // options: those of the replaced entry's lifetime
 );
 ```
 

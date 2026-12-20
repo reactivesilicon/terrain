@@ -6,14 +6,13 @@ import { tokenName } from "../../utils";
 import { toKernelDefinition } from "../kernel-definition-transformer";
 import {
   type AsyncModuleEntryDefinitionWithToken,
-  type AsyncModuleEntryProvider,
   type ErasedDefinitionOptions,
   eraseAsyncEntryProvider,
   eraseSyncEntryProvider,
   type ModuleEntryDefinitionWithToken,
   type ModuleEntryName,
+  onlyEntryOf,
   type SyncModuleEntryDefinitionWithToken,
-  type SyncModuleEntryProvider,
 } from "../module-entry-definitions";
 import { type ComposedModuleInternals, type OverrideInternals, storeOverrideInternals } from "../module-internals";
 import type { ComposedModuleName } from "../types";
@@ -30,6 +29,15 @@ export function buildModuleOverride<ModuleName extends ComposedModuleName, Modul
 ): ModuleOverride<ModuleName> {
   const replacementsByEntryName = new Map<ModuleEntryName, ModuleEntryDefinitionWithToken>();
   let sealed = false;
+  const callDescription = `An override call on module '${moduleName}'`;
+
+  function assertOpen(): void {
+    if (sealed) {
+      throw new InvalidModuleUseError(
+        `Override of module '${moduleName}' is already created; add its replacements in the chain its callback returns.`,
+      );
+    }
+  }
 
   function assertEntryCanBeReplaced(
     entryName: ModuleEntryName,
@@ -46,11 +54,6 @@ export function buildModuleOverride<ModuleName extends ComposedModuleName, Modul
     expectedMode: TokenMode,
     options?: ErasedDefinitionOptions,
   ): ModuleEntryDefinitionWithToken {
-    if (sealed) {
-      throw new InvalidModuleUseError(
-        `Override of module '${moduleName}' is already created; add its replacements in the chain its callback returns.`,
-      );
-    }
     const original = entryDefinitionsByEntryName.get(entryName);
     if (!original) {
       throw new InvalidModuleUseError(`Override targets unknown entry '${entryName}' in module '${moduleName}'.`);
@@ -71,38 +74,22 @@ export function buildModuleOverride<ModuleName extends ComposedModuleName, Modul
     return original;
   }
 
-  const collectSyncReplacement = <EntryName extends ModuleEntryName>(
-    entryName: EntryName,
-    provider: SyncModuleEntryProvider<ModuleName, ModuleEntries, EntryName>,
-    options?: ErasedDefinitionOptions,
-  ): OverrideBuilder<ModuleName, ModuleEntries> => {
-    const original = assertEntryCanBeReplaced(entryName, TokenModes.Sync, options);
-    replacementsByEntryName.set(entryName, { ...original, provider: eraseSyncEntryProvider(provider), options });
-    return overrideBuilder;
-  };
-
-  const collectAsyncReplacement = <EntryName extends ModuleEntryName>(
-    entryName: EntryName,
-    provider: AsyncModuleEntryProvider<ModuleName, ModuleEntries, EntryName>,
-    options?: ErasedDefinitionOptions,
-  ): OverrideBuilder<ModuleName, ModuleEntries> => {
-    const original = assertEntryCanBeReplaced(entryName, TokenModes.Async, options);
-    replacementsByEntryName.set(entryName, { ...original, provider: eraseAsyncEntryProvider(provider), options });
-    return overrideBuilder;
-  };
-
   const overrideBuilder: OverrideBuilder<ModuleName, ModuleEntries> = {
-    with: <EntryName extends ModuleEntryName>(
-      entryName: EntryName,
-      provider: SyncModuleEntryProvider<ModuleName, ModuleEntries, EntryName>,
-      options?: ErasedDefinitionOptions,
-    ) => collectSyncReplacement(entryName, provider, options),
+    with(entry, options?) {
+      assertOpen();
+      const [entryName, provider] = onlyEntryOf(entry, callDescription);
+      const original = assertEntryCanBeReplaced(entryName, TokenModes.Sync, options);
+      replacementsByEntryName.set(entryName, { ...original, provider: eraseSyncEntryProvider(provider), options });
+      return overrideBuilder;
+    },
 
-    withAsync: <EntryName extends ModuleEntryName>(
-      entryName: EntryName,
-      provider: AsyncModuleEntryProvider<ModuleName, ModuleEntries, EntryName>,
-      options?: ErasedDefinitionOptions,
-    ) => collectAsyncReplacement(entryName, provider, options),
+    withAsync(entry, options?) {
+      assertOpen();
+      const [entryName, provider] = onlyEntryOf(entry, callDescription);
+      const original = assertEntryCanBeReplaced(entryName, TokenModes.Async, options);
+      replacementsByEntryName.set(entryName, { ...original, provider: eraseAsyncEntryProvider(provider), options });
+      return overrideBuilder;
+    },
   };
 
   try {

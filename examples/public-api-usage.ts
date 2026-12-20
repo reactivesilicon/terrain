@@ -56,23 +56,23 @@ class FindUserUseCase {
 
 // Infra: a sync logger and an async-loaded config.
 const infraModule = createModule("Infra", (m) =>
-  m
-    .single("logger", (): Logger => new ConsoleLogger())
-    .singleAsync("config", async () => {
+  m.single({ logger: (): Logger => new ConsoleLogger() }).singleAsync({
+    config: async () => {
       await new Promise((r) => setTimeout(r, 10)); // simulate loading
       return { env: "prod" };
-    }),
+    },
+  }),
 );
 
 // Data uses Infra — its provider resolver exposes imports under their names
 // (r.Infra.logger()). A sync provider sees only the sync entries of imports.
 const dataModule = createModule("Data", { uses: [infraModule] }, (m) =>
-  m.single("userRepo", (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), new Map([["1", "Ada"]]))),
+  m.single({ userRepo: (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), new Map([["1", "Ada"]])) }),
 );
 
 // Use cases are application classes composed from lower-level dependencies.
 const actionsModule = createModule("UseCases", { uses: [dataModule, infraModule] }, (m) =>
-  m.single("findUser", (r): FindUserUseCase => new FindUserUseCase(r.Data.userRepo(), r.Infra.logger())),
+  m.single({ findUser: (r): FindUserUseCase => new FindUserUseCase(r.Data.userRepo(), r.Infra.logger()) }),
 );
 
 async function main() {
@@ -94,7 +94,7 @@ async function main() {
   await app.dispose();
 
   // Testing: override Infra's logger without touching Data's wiring.
-  const FakeInfra = infraModule.override((o) => o.with("logger", (): Logger => new TestLogger()));
+  const FakeInfra = infraModule.override((o) => o.with({ logger: (): Logger => new TestLogger() }));
   const testApp = createContainer({ parts: [infraModule, dataModule, actionsModule, FakeInfra] });
   console.log("with fake logger:", testApp.UseCases.findUser().execute("1"));
   await testApp.dispose();

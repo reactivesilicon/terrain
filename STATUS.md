@@ -1,6 +1,6 @@
 # terrain — project status
 
-> Maintainer notes. Updated 2026-10-08, branch `develop`.
+> Maintainer notes. Updated 2026-12-20, branch `develop`.
 
 ## Where things stand
 
@@ -10,6 +10,21 @@ The latest published release is **terrain v1.3.0**
 - GitHub Releases is the changelog channel; `CHANGELOG.md` was deliberately removed.
 - `src/index.ts` exports the composition layer, the errors the public API can throw, and the option/disposer types. Tokens, the raw `Container`, the kernel `ModuleBuilder`, and the engine-only errors are internal implementation details reachable only by deep imports.
 - `README.md` documents the composition API as the primary API.
+
+## Unreleased
+
+- **Entries registered as object keys; go-to-definition reaches the registration** (breaking): every builder and override method now takes `({ name: provider }, options?)` instead of `(name, provider, options?)`. A string literal type has no source location, so "go to definition" on an accessor (`app.Infra.logger`, `r.Infra.logger`, a scope view's) used to land on a mapped type; an object key is a declaration, and the accessor types now carry it through: they are mapped over the registration object itself (`ModuleEntriesOf`), and the sync/async accessor filtering goes through `Pick` (a mapped type over a filtered key union drops declarations). Pinned by `test/runs/editor-support.test.ts`, which asks TypeScript's language service for each accessor's definition in `test/fixtures/go-to-definition.ts`. Every compile-time check stays (identifier and reserved names, in-module ordering, the sync/async split, per-lifetime options, typed `dispose`, override name/value/mode checks); one editor-facing cost below.
+  - **One entry per call**: any check over all of the entry object's keys that TypeScript evaluates while inferring the object stops it from typing the provider's resolver, so the check sits in a rest parameter after the entry object (`OptionsForOneEntry`).
+    - _Several entries_ require a `never` argument, so the call itself fails even if discarded. The check counts keys across unions and rejects string index signatures. A mapped constraint requires the key to be present.
+    - _Zero entries_ and registrations typed as `{}` or `object` fail at compile time on both builders and overrides. The builder's `object` constraint distinguishes the first pass of resolver inference from an explicitly empty registration.
+    - Options are checked once the provider type is known so resolver-dependent entries accept typed disposers. Single-signature mocks can be passed directly. Wrap overloaded providers in an arrow to select the resolver overload.
+    - An invalid option preserves the resolver's type, but the failed registration can still leave later calls reporting `Property … does not exist`.
+    - `onlyEntryOf` throws `InvalidModuleUseError` for non-object registrations, an incorrect entry count or a non-function provider. It captures the provider once and binds its receiver to the registration object.
+  - **`__proto__` is reserved alongside `then`**. Both the plain and computed forms fail at compile time. At runtime a plain `{ __proto__: provider }` sets the prototype and leaves zero entries (`InvalidModuleUseError`). A computed `{ ["__proto__"]: provider }` creates a reserved key (`InvalidEntryNameError`). The null-prototype dictionaries from 1.3.0 still keep inherited names such as `toString` from looking like entries.
+  - **Seven additional entry names are reserved** (breaking). TypeScript can infer the wrong resolver type from the inherited signatures of `toString`, `toLocaleString`, `valueOf`, `constructor`, `hasOwnProperty`, `isPrototypeOf` and `propertyIsEnumerable`. These names remain available for modules.
+  - **Override completions and navigation**: `o.with({ | })` offers the module's sync entry names, `withAsync` its async ones, through an optional-keys intersection on the parameter that depends only on the module's entries. It maps over the entries themselves (`keyof Pick<…>`), so go-to-definition on an override's key lands on the registration of the entry it replaces. Both pinned by the same test.
+  - **Override name errors are vaguer**: a wrong key reads `Type '() => Logger' is not assignable to type 'never'` (1.3.0: `'"loger"' is not assignable to '"logger" | "cfg"'`), and the runtime message is unchanged. Named marker types gave clear messages (`NotAnEntryOf<"Infra", "loger">`), but the implementation reads the provider through the same type, so the markers break its typing; the fix would be a cast or a runtime check added only for the types. With completions offering the names, typos are less likely.
+- **Exported containers emit declarations**: `export const app = createContainer(…)` in a project with `declaration: true` failed with TS4023 ("using name 'ScopeMethod' … cannot be named"), in 1.3.0 too, because the view types refer to the `ScopeMethod` interface and the package did not export it. It is now a type export. Pinned by `test/runs/declaration-emit.test.ts`, which builds the package into a temporary directory and emits declarations for a consumer that exports a module, an override, a container and a scope.
 
 ## The 1.3.0 release
 
@@ -37,12 +52,12 @@ Kept as a minor version on purpose, although it contains breaking changes (the f
 ## Public API now
 
 ```ts
-const Infra = createModule("Infra", (m) => m.single("logger", (): Logger => new ConsoleLogger()));
+const Infra = createModule("Infra", (m) => m.single({ logger: (): Logger => new ConsoleLogger() }));
 const Data = createModule("Data", { uses: [Infra] }, (m) =>
-  m.single("userRepo", (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), new Map([["1", "Ada"]]))),
+  m.single({ userRepo: (r): UserRepo => new InMemoryUserRepo(r.Infra.logger(), new Map([["1", "Ada"]])) }),
 );
 const UseCases = createModule("UseCases", { uses: [Data, Infra] }, (m) =>
-  m.single("findUser", (r): FindUserUseCase => new FindUserUseCase(r.Data.userRepo(), r.Infra.logger())),
+  m.single({ findUser: (r): FindUserUseCase => new FindUserUseCase(r.Data.userRepo(), r.Infra.logger()) }),
 );
 
 const app = createContainer({ parts: [UseCases] });
@@ -53,7 +68,7 @@ await app.dispose();
 - **Config-object composition**: `createContainer({ options?, parts })`. `parts` are the modules/overrides to expose+wire; `options` carries engine `ContainerOptions` (currently `onDisposeError`, for disposal failures no caller can receive; printed with `console.error` when unset).
 - **No public tokens**: entry names are the handles; internal tokens are minted as implementation currency.
 - **Typed namespaces**: modules passed in `parts` are exposed as namespaces; transitive `uses` dependencies are wired but hidden unless passed explicitly.
-- **Free identifier naming**: module names are any identifier except `scope`/`start`/`dispose`; entry names are any identifier except `then`. Reserved/non-identifier names fail at compile time, with runtime backstops for dynamic callers.
+- **Free identifier naming** allows any identifier outside the [reserved names](README.md#reserved-names). TypeScript checks these rules at compile time and the runtime validates dynamic input.
 - **Chaining is the contract**: builder return types carry the entries registered so far. Imperative registration through a captured builder works during setup but is invisible to the module type; after `createModule` returns, the builder throws.
 - **One call shape**: container views, scope views, and provider resolvers all resolve through module namespaces and entry accessors.
 - **Sync/async split**: sync providers see only sync entries; async providers see sync and async entries. Async accessors return promises.
@@ -134,7 +149,7 @@ These are not current release blockers unless the maintainer decides otherwise:
 - **Module-name aliasing**: only likely to matter if a third-party module ecosystem emerges.
 - **Optional resolution**: no `getOrNull`-style API.
 - **Engine wait-for graph**: ~~the v1 coalesced async cycle deadlock remains an engine-level future item~~ — **resolved in 1.2.0** (see release notes): a root-level dependency graph turns the concurrent async cycle into a thrown `CircularDependencyError` instead of a hang. It is conservative by contract — `resolver.getAsync(T)` inside a provider counts as a dependency on T whether or not awaited — so it can reject fire-and-forget/`Promise.race` provider patterns. The composition layer's typed API makes those cycles unwritable in normal use; the graph hardens the raw engine surface.
-- **Zero-cast accessor typing**: the composition builder still has one documented type-erasure seam (the module builder's phantom-builder cast in `composition.ts`; the override builder's cast turned out to be unnecessary and was removed); full zero-cast typing is a possible future cleanup.
+- **Zero-cast accessor typing**: the composition builder still has one documented type-erasure seam (the module builder's phantom-builder cast in `composition.ts`; the override builder is typed by its interface, without a cast); full zero-cast typing is a possible future cleanup.
 - **Broader disposal-error hook**: `onDisposeError` observes failures no caller can receive (unclaimed instances, disposals started by a disposer); a hook that also observes normal `dispose()` failures, which already reject to their caller, was considered and deferred.
 
 ## Engineering infrastructure

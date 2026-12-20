@@ -12,5 +12,6 @@ export type {
   ContainerPart,
   ContainerView,
   OverrideBuilder,
+  ScopeMethod,
   ScopeView,
 } from "./types";
