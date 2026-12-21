@@ -3,8 +3,8 @@ import { Lifetimes, type ResolutionFrame } from "../types";
 
 type EdgeMap = Map<AnyToken<any>, Set<AnyToken<any>>>;
 
-/** Token-level "who captured whom" edges for one container tree (lives on the
- *  root). Recorded at construction time; unload() consults it to refuse
+/** Token-level "who captured whom" edges for one container tree.
+ *  Recorded at construction time. unload() consults it to refuse
  *  evicting tokens that live instances still depend on. */
 export class DependencyGraph {
   private dependenciesByDependent: EdgeMap = new Map(); // get(B) -> what B depends on

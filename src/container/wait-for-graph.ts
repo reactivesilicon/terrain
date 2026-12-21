@@ -2,7 +2,7 @@ import { CircularDependencyError } from "../errors";
 import type { ResolutionFrame } from "../types";
 import { tokenName } from "../utils";
 
-/** Thin host surface; implementations delegate to the tree root's WaitForGraph. */
+/** All scopes in a tree delegate to the same wait-for graph. */
 export interface WaitForGraphHost {
   recordWaitOrThrow(waiter: ResolutionFrame, target: ResolutionFrame): void;
   removeWait(waiter: ResolutionFrame, target: ResolutionFrame): void;
@@ -18,8 +18,8 @@ interface WaitNode {
 }
 
 /**
- * Cross-call dependency graph over in-flight cached async resolutions; lives on
- * the container-tree root. A node is a resolution's frame — a fresh object
+ * Cross-call dependency graph over in-flight cached async resolutions in one
+ * container tree. A node is a resolution's frame — a fresh object
  * created (by `Container.extend`) BEFORE the provider runs, so it is a stable
  * identity even mid-synchronous-descent. The frame carries its token, so cycle
  * messages need no separate labels.

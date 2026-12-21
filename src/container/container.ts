@@ -53,9 +53,16 @@ interface ResolvedDefinition<T> {
   owner: Container;
 }
 
+class ContainerTree {
+  readonly lifecycleLock = new LifecycleLock();
+  readonly dependencyGraph = new DependencyGraph();
+  readonly waitForGraph = new WaitForGraph();
+
+  constructor(readonly root: Container) {}
+}
+
 export class Container implements ResolutionHost, WaitForGraphHost {
-  private parent?: Container;
-  private readonly options: ContainerOptions;
+  private readonly tree: ContainerTree;
 
   private definitions = new Map<AnyToken<any>, Definition<any>>();
   private definitionOwners = new Map<AnyToken<any>, Module>();
@@ -75,24 +82,15 @@ export class Container implements ResolutionHost, WaitForGraphHost {
   // re-resolve (and re-cache) it mid-unload.
   private unloading = new Set<AnyToken<any>>();
 
-  // Every node carries one, but only the ROOT's is used, so coordination spans
-  // the entire container tree.
-  private readonly lifecycleLock = new LifecycleLock();
-
   private readonly unfinishedDisposerRuns = new Set<DisposerRun>();
 
-  // Like the lifecycle lock: every node carries one, only the ROOT's is used.
-  private readonly dependencyGraph = new DependencyGraph();
-
-  /**
-   * Cross-call dependency graph for in-flight cached async resolutions. Like the others: carried on every node,
-   * consulted only on the ROOT, so one graph covers the whole tree.
-   * Keyed by resolution-frame identity (frames are unique per resolution and span containers), not by token or container.
-   * */
-  private readonly waitForGraph = new WaitForGraph();
-
-  constructor(options: ContainerOptions = {}) {
-    this.options = options;
+  constructor(
+    private readonly options: ContainerOptions = {},
+    private readonly parent?: Container,
+  ) {
+    parent?.assertTreeUsable();
+    this.tree = parent?.tree ?? new ContainerTree(this);
+    parent?.children.add(this);
   }
 
   isUnloading(token: AnyToken<any>): boolean {
@@ -130,10 +128,6 @@ export class Container implements ResolutionHost, WaitForGraphHost {
     return this.invokeProvider(definition, chain);
   }
 
-  private root(): Container {
-    return this.parent ? this.parent.root() : this;
-  }
-
   private isWithinSubtreeOf(container: Container): boolean {
     return this === container || (this.parent?.isWithinSubtreeOf(container) ?? false);
   }
@@ -149,7 +143,7 @@ export class Container implements ResolutionHost, WaitForGraphHost {
 
   private acquireStructuralChange(): LifecycleLock {
     this.assertTreeUsable();
-    const lifecycleLock = this.root().lifecycleLock;
+    const lifecycleLock = this.tree.lifecycleLock;
     lifecycleLock.acquireStructuralChange();
     return lifecycleLock;
   }
@@ -270,11 +264,7 @@ export class Container implements ResolutionHost, WaitForGraphHost {
   }
 
   createScope(): Container {
-    this.assertTreeUsable();
-    const scope = new Container(this.options);
-    scope.parent = this;
-    this.children.add(scope);
-    return scope;
+    return new Container(this.options, this);
   }
 
   // Run fn with a fresh scope that is always disposed afterwards. Preserves the
@@ -538,30 +528,28 @@ export class Container implements ResolutionHost, WaitForGraphHost {
   }
 
   // ── Dependent tracking (unload safety) ────────────────────────────────
-  // The graph lives on the ROOT; Container contributes only what the graph
-  // cannot know: when to record, and what counts as a live instance.
 
   private recordResolvedDependency(token: AnyToken<any>, chain: ResolutionFrame[]): void {
-    this.root().dependencyGraph.recordResolvedDependency(token, chain);
+    this.tree.dependencyGraph.recordResolvedDependency(token, chain);
   }
 
   private collectLiveDependents(unloadSet: ReadonlySet<AnyToken<any>>): AnyToken<any>[] {
-    const root = this.root();
-    return root.dependencyGraph.collectLiveDependents(unloadSet, (token) => root.hasCachedInstanceDeep(token));
+    const { dependencyGraph, root } = this.tree;
+    return dependencyGraph.collectLiveDependents(unloadSet, (token) => root.hasCachedInstanceDeep(token));
   }
 
   private purgeDependencyEdges(token: AnyToken<any>): void {
-    this.root().dependencyGraph.purge(token);
+    this.tree.dependencyGraph.purge(token);
   }
 
   // region WaitForGraphHost (async resolution deadlock detection)
 
   recordWaitOrThrow(waiter: ResolutionFrame, target: ResolutionFrame): void {
-    this.root().waitForGraph.recordWaitOrThrow(waiter, target);
+    this.tree.waitForGraph.recordWaitOrThrow(waiter, target);
   }
 
   removeWait(waiter: ResolutionFrame, target: ResolutionFrame): void {
-    this.root().waitForGraph.removeWait(waiter, target);
+    this.tree.waitForGraph.removeWait(waiter, target);
   }
   // endregion
 
@@ -629,7 +617,7 @@ export class Container implements ResolutionHost, WaitForGraphHost {
         ? Promise.resolve()
         : this.recordedAsAwaitedBy(callingRun, Container.joinDisposal(this.disposal));
     }
-    const lifecycleLock = this.root().lifecycleLock;
+    const lifecycleLock = this.tree.lifecycleLock;
     try {
       lifecycleLock.acquireDisposal();
     } catch (error) {
@@ -730,9 +718,7 @@ export class Container implements ResolutionHost, WaitForGraphHost {
 
     this.resolutionCache.clearInstances();
 
-    // Scope-local definitions die with this container; purge their edges
-    // BEFORE detaching from the parent, while root() can still reach the
-    // graph. The root's own graph dies with the root.
+    // The graph outlives a disposed scope, so its local definitions must leave no edges.
     if (this.parent) {
       for (const token of this.definitions.keys()) this.purgeDependencyEdges(token);
     }

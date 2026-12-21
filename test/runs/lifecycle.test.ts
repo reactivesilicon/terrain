@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DisposedContainerError } from "../../src";
-import { delay, ignore } from "../helpers";
+import { createGate, delay, ignore } from "../helpers";
 import {
   Container,
   createAsyncToken,
@@ -239,6 +239,33 @@ describe("lifecycle: unload", () => {
 });
 
 describe("lifecycle: tree-wide locking", () => {
+  it("a nested disposal blocks loads in sibling branches and leaves other trees independent", async () => {
+    const root = new Container();
+    const nested = root.createScope().createScope();
+    const siblingBranch = root.createScope();
+    const otherRoot = new Container();
+    const cleanupStarted = createGate();
+    const allowCleanupToFinish = createGate();
+    const resource = createSyncToken<object>("resource");
+    const feature = createModule((m) => m.single(createSyncToken<number>("value"), () => 1));
+    const dispose = () => {
+      cleanupStarted.open();
+      return allowCleanupToFinish.opened;
+    };
+    nested.load(createModule((m) => m.scoped(resource, () => ({}), { dispose })));
+    nested.get(resource);
+
+    const disposal = nested.dispose();
+    await cleanupStarted.opened;
+    expect(() => siblingBranch.load(feature)).toThrowError(LifecycleOperationError);
+    otherRoot.load(feature);
+
+    allowCleanupToFinish.open();
+    await disposal;
+    siblingBranch.load(feature);
+    await Promise.all([root.dispose(), otherRoot.dispose()]);
+  });
+
   it("concurrent load during in-progress unload is rejected", async () => {
     const T = createAsyncToken<number>("lkT");
     const mod = createModule((m) =>
