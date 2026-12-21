@@ -21,7 +21,7 @@ export function buildScopeView<Parts extends readonly ContainerPart[]>(
   exposedModules: readonly ComposedModuleInternals[],
 ): ScopeView<Parts> {
   return Object.freeze(
-    Object.assign(Object.create(null), buildContainerNamespaces(scopeContainer, exposedModules), {
+    Object.assign(buildContainerNamespaces(scopeContainer, exposedModules), {
       scope: buildScopeMethod<Parts>(scopeContainer, exposedModules),
       dispose: () => scopeContainer.dispose(),
     }),
@@ -33,7 +33,7 @@ export function buildContainerView<Parts extends readonly ContainerPart[]>(
   exposedModules: readonly ComposedModuleInternals[],
 ): ContainerView<Parts> {
   return Object.freeze(
-    Object.assign(Object.create(null), buildContainerNamespaces(container, exposedModules), {
+    Object.assign(buildContainerNamespaces(container, exposedModules), {
       scope: buildScopeMethod<Parts>(container, exposedModules),
       start: () => container.start(),
       dispose: () => container.dispose(),

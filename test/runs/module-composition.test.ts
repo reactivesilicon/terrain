@@ -616,6 +616,33 @@ describe("named modules (spike)", () => {
     expect(Object.isFrozen(app)).toBe(true);
   });
 
+  it("exposes Object.prototype names as own namespaces on null-prototype views", async () => {
+    const Proto = createModule("__proto__", (m) => m.single({ value: () => "proto" }));
+    const Constructor = createModule("constructor", (m) => m.single({ value: () => "ctor" }));
+    const ToString = createModule("toString", (m) => m.single({ value: () => "text" }));
+    const app = createContainer({ parts: [Proto, Constructor, ToString] });
+    const request = app.scope();
+
+    for (const view of [app, request, request.scope()]) {
+      expect(Object.getPrototypeOf(view)).toBeNull();
+      expect(Object.isFrozen(view)).toBe(true);
+      expect(Object.keys(view)).toEqual(expect.arrayContaining(["__proto__", "constructor", "toString"]));
+      expect(view.__proto__.value()).toBe("proto");
+      expect(view.constructor.value()).toBe("ctor");
+      expect(view.toString.value()).toBe("text");
+    }
+    await app.dispose();
+  });
+
+  it("a provider resolves a used module named __proto__", async () => {
+    const Proto = createModule("__proto__", (m) => m.single({ value: () => "proto" }));
+    const User = createModule("User", { uses: [Proto] }, (m) => m.single({ read: (r) => r.__proto__.value() }));
+    const app = createContainer({ parts: [User] });
+
+    expect(app.User.read()).toBe("proto");
+    await app.dispose();
+  });
+
   it("entries named like accessor internals resolve to their values", () => {
     const M = createModule("M", (m) =>
       m
