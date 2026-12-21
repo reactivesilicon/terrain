@@ -6,6 +6,8 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { expectEntryRename } from "../expect-entry-rename";
+
 // Runs against the built package, not src: only the bundled index.d.ts makes a
 // type left out of the exports impossible to name. Against src, TypeScript
 // names it by a deep import and the check passes.
@@ -88,6 +90,23 @@ describe("bundled declarations in a consumer project", () => {
 
     expect(diagnosticMessages).toEqual([]);
     expect(emittedDeclarations).toContain("export declare const app:");
+  });
+
+  it("renames across files and destructuring without touching another module's logger", () => {
+    expectEntryRename(languageService, "logger", [
+      [consumerPath, "single({ logger:"],
+      [consumerPath, "with({ logger:"],
+      [navigationPath, "r.Infra.logger()"],
+      [navigationPath, "logger: log"],
+      [navigationPath, "with({ logger:"],
+    ]);
+  });
+
+  it("renames an async entry through a nested scope in another file", () => {
+    expectEntryRename(languageService, "session", [
+      [consumerPath, "scopedAsync({ session:"],
+      [navigationPath, "requestScope.scope().Infra.session()"],
+    ]);
   });
 
   it.each([

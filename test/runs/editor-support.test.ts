@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-// Asks TypeScript's language service, what editors use, where go-to-definition
-// lands and which completions it offers.
+import { expectEntryRename } from "../expect-entry-rename";
+
 const fixturePath = resolve(__dirname, "../fixtures/go-to-definition.ts");
 const fixtureText = readFileSync(fixturePath, "utf8");
 
@@ -83,6 +83,33 @@ describe("go-to-definition on accessors", () => {
       expectRegistration(position, entryName);
     },
   );
+});
+
+describe("entry rename", () => {
+  it("links the registration, imported accessor, view and override without renaming a returned property", () => {
+    expectEntryRename(languageService, "logger", [
+      [fixturePath, "single({ logger:"],
+      [fixturePath, "r.Infra.logger()"],
+      [fixturePath, "app.Infra.logger()"],
+      [fixturePath, "with({ logger:"],
+    ]);
+  });
+
+  it("links an async registration, imported accessor and override", () => {
+    expectEntryRename(languageService, "database", [
+      [fixturePath, "singleAsync({ database:"],
+      [fixturePath, "r.Infra.database()"],
+      [fixturePath, "withAsync({ database:"],
+    ]);
+  });
+
+  it("links a scoped registration to its own module's accessor and the scope view", () => {
+    expectEntryRename(languageService, "repository", [
+      [fixturePath, "scoped({ repository:"],
+      [fixturePath, "r.Data.repository()"],
+      [fixturePath, "app.scope().Data.repository()"],
+    ]);
+  });
 });
 
 describe("override completions", () => {

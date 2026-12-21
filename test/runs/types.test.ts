@@ -5,8 +5,11 @@ import {
   createModule,
   DIError,
   isFrameworkError,
+  type ComposedModule,
+  type ComposedModuleBuilder,
   type ContainerConfig,
   type ContainerOptions,
+  type OverrideBuilder,
 } from "../../src";
 
 // Positive type-contract assertions. These are no-ops at runtime; their
@@ -22,6 +25,87 @@ interface Logger {
 interface UserRepo {
   find(id: string): string | null;
 }
+
+describe("module builder inference", () => {
+  it("recovers the generic config type even when the public entry returns a string", () => {
+    function withConfig<T>(config: T) {
+      const Config = createModule("Config", (m) => m.single({ config: () => config }));
+      return createModule("App", { uses: [Config] }, (m) => m.single({ read: (r) => String(r.Config.config()) }));
+    }
+    type ConfigOf<Module> = Module extends ReturnType<typeof withConfig<infer T>> ? T : never;
+
+    const App = withConfig(123);
+    expectTypeOf<ConfigOf<typeof App>>().toEqualTypeOf<number>();
+  });
+
+  it("uses the expected module and builder types to infer literals and nested parameters", () => {
+    const original = createModule("App", (m) => m.single({ id: () => 1 as const }));
+    const copy: typeof original = createModule("App", (m) => m.single({ id: () => 1 }));
+    const app = createContainer({ parts: [copy] });
+    expectTypeOf(app.App.id()).toEqualTypeOf<1>();
+    expectTypeOf(app.App.id()).not.toBeAny();
+
+    void function compileOnly(builder: ComposedModuleBuilder<"App", readonly [], {}>) {
+      const increment = builder.single({ increment: () => (value: number) => value + 1 });
+      const replacement: typeof increment = builder.single({
+        increment: () => (value) => {
+          expectTypeOf(value).toEqualTypeOf<number>();
+          return value + 1;
+        },
+      });
+      return replacement;
+    };
+  });
+
+  it("recovers the original entry value from generic registration and override helpers", () => {
+    type Entries<T> = { id: { mode: "sync"; lifetime: "singleton"; value: T } };
+    type Database<T> = ComposedModule<"Database", Entries<T>>;
+    function register<T>(builder: ComposedModuleBuilder<"App", readonly [Database<T>], {}>) {
+      return builder.single({ seed: () => 1 });
+    }
+    function replace<T>(builder: OverrideBuilder<"Database", Entries<T>>, value: T) {
+      return builder.with({ id: () => value });
+    }
+    type ImportedValue<Builder> = Builder extends ReturnType<typeof register<infer T>> ? T : never;
+    type ReplacedValue<Builder> = Builder extends ReturnType<typeof replace<infer T>> ? T : never;
+
+    expectTypeOf<ImportedValue<ReturnType<typeof register<number>>>>().toEqualTypeOf<number>();
+    expectTypeOf<ReplacedValue<ReturnType<typeof replace<number>>>>().toEqualTypeOf<number>();
+  });
+
+  it("keeps imported accessors available after forwarding a generic registration", () => {
+    const Infra = createModule("Infra", (m) => m.single({ db: () => 1 }));
+    type Builder = ComposedModuleBuilder<"App", readonly [typeof Infra], {}>;
+    function addDatabaseRead<Entry extends { [Key in keyof Entry]-?: any }>(
+      builder: Builder,
+      ...args: Parameters<typeof builder.single<Entry>>
+    ) {
+      return builder.single<Entry>(...args).single({ read: (r) => r.Infra.db() });
+    }
+
+    const App = createModule("App", { uses: [Infra] }, (m) =>
+      addDatabaseRead<{ seed: () => number }>(m, { seed: () => 1 }),
+    );
+    const app = createContainer({ parts: [App] });
+    expectTypeOf(app.App.read()).toEqualTypeOf<number>();
+    expectTypeOf(app.App.read()).not.toBeAny();
+  });
+
+  it("preserves the exact imports tuple through generic registration", () => {
+    const Infra = createModule("Infra", (m) => m.single({ db: () => 1 }));
+    type Modules = readonly ComposedModule<string, {}>[];
+    function register<Uses extends Modules>(builder: ComposedModuleBuilder<"App", Uses, {}>) {
+      return builder.single({ seed: () => 1 });
+    }
+    type ImportsOf<Builder> = Builder extends ComposedModuleBuilder<"App", infer Uses, infer _Entries> ? Uses : never;
+    type AfterRegistration<Uses extends Modules> = ImportsOf<ReturnType<typeof register<Uses>>>;
+
+    type BrandedImports = readonly [typeof Infra] & { brand: "infra" };
+    type VariadicImports = [typeof Infra, ...(typeof Infra)[]];
+    expectTypeOf<AfterRegistration<BrandedImports>>().toEqualTypeOf<BrandedImports>();
+    expectTypeOf<AfterRegistration<VariadicImports>>().toEqualTypeOf<VariadicImports>();
+  });
+});
 
 describe("public type contract (positive assertions)", () => {
   it("container accessors have exact sync/async return types — no any-leak", () => {
