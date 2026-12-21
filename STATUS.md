@@ -157,6 +157,10 @@ These are not current release blockers unless the maintainer decides otherwise:
 - Test runner: Vitest via `bun run test`; `bun test` is not the configured runner.
 - Full gate: `bun run quality` = oxlint + oxfmt + typechecks (`typecheck:all` = source + test + examples) + coverage-gated Vitest.
 - Build: `bun run build` via `tsdown`.
+- Run `bun run bench:types` to benchmark generated consumers against a temporary build of the bundled declarations.
+  Each sample runs `tsc --extendedDiagnostics` in a fresh Node process. The table subtracts the import-only median
+  from each measurement. Memory is the compiler's reported heap usage. Compare ranges on the same machine and
+  toolchain. Use `MEASURE_ROUNDS=5 bun run bench:types` for more samples than the default three.
 - Fuzzers print `TEST_SEED` for replay:
   - `test/runs/stress.test.ts`
   - `test/runs/stress-module-composition.test.ts`

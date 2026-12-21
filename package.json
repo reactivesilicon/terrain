@@ -42,6 +42,7 @@
   },
   "scripts": {
     "build": "tsdown",
+    "bench:types": "bun test/benchmarks/types.ts",
     "dev": "tsdown --watch",
     "typecheck": "tsc -p tsconfig.json",
     "typecheck:test": "tsc -p tsconfig.test.json",
