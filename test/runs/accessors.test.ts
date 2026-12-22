@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { delay } from "../helpers";
+import { compileOnly, delay } from "../helpers";
 import { Container, createAsyncToken, createAccessors, createModule, createSyncToken } from "../internal-api";
 import { type AsyncToken, DisposedContainerError, type Accessors, type Token } from "../internal-api";
 
@@ -131,17 +131,14 @@ describe("accessors", () => {
 
   it("accessors types map sync/async members correctly at compile time", () => {
     // Never executed — typecheck:test fails if any of these stops behaving.
-    void function compileOnly(f: Accessors<{ db: Token<number>; cfg: AsyncToken<string> }>) {
-      const n: number = f.db();
-      const p: Promise<string> = f.cfg();
+    compileOnly((f: Accessors<{ db: Token<number>; cfg: AsyncToken<string> }>) => {
+      const _n: number = f.db();
+      const _p: Promise<string> = f.cfg();
       // @ts-expect-error an async member returns a promise, not the value
-      const s: string = f.cfg();
+      const _s: string = f.cfg();
       // @ts-expect-error unknown member
       f.nope();
-      void n;
-      void p;
-      void s;
-    };
+    });
     expect(true).toBeTruthy();
   });
 });

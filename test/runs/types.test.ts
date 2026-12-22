@@ -11,6 +11,7 @@ import {
   type ContainerOptions,
   type OverrideBuilder,
 } from "../../src";
+import { compileOnly } from "../helpers";
 
 // Positive type-contract assertions. These are no-ops at runtime; their
 // enforcement path is `bun run typecheck:test` (tsrs -p tsconfig.test.json),
@@ -47,7 +48,7 @@ describe("module builder inference", () => {
     expectTypeOf(app.App.id()).toEqualTypeOf<1>();
     expectTypeOf(app.App.id()).not.toBeAny();
 
-    void function compileOnly(builder: ComposedModuleBuilder<"App", readonly [], {}>) {
+    compileOnly((builder: ComposedModuleBuilder<"App", readonly [], {}>) => {
       const increment = builder.single({ increment: () => (value: number) => value + 1 });
       const replacement: typeof increment = builder.single({
         increment: () => (value) => {
@@ -56,7 +57,7 @@ describe("module builder inference", () => {
         },
       });
       return replacement;
-    };
+    });
   });
 
   it("recovers the original entry value from generic registration and override helpers", () => {
@@ -168,7 +169,7 @@ describe("public type contract (positive assertions)", () => {
     const c = createContainer({ ...config });
     expectTypeOf(c.Infra).toEqualTypeOf<{ readonly logger: () => Logger }>();
 
-    void function compileOnly() {
+    compileOnly(() => {
       const compose = createContainer;
       // @ts-expect-error parts is required
       createContainer({});
@@ -176,7 +177,7 @@ describe("public type contract (positive assertions)", () => {
       createContainer({ options: { nope: true }, parts: [Infra] });
       // @ts-expect-error the variadic form was removed
       compose(Infra);
-    };
+    });
   });
 
   it("override .with/.withAsync infer the original entry's value type", () => {
@@ -209,7 +210,7 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf(app._data.logger()).toEqualTypeOf<Logger>();
     expectTypeOf(app._data.logger()).not.toBeAny();
 
-    void function compileOnly() {
+    compileOnly(() => {
       // @ts-expect-error 'dispose' is a reserved view-method name
       createModule("dispose", (m) => m.single({ x: () => 1 }));
       // @ts-expect-error spaces are not valid module identifiers
@@ -222,7 +223,7 @@ describe("public type contract (positive assertions)", () => {
       createModule("data.name", (m) => m.single({ x: () => 1 }));
       // @ts-expect-error empty string is not a valid module identifier
       createModule("", (m) => m.single({ x: () => 1 }));
-    };
+    });
   });
 
   it("entry names: valid identifiers accepted, invalid literal names rejected", () => {
@@ -241,7 +242,7 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf(app.Entries._logger()).toEqualTypeOf<Logger>();
     expectTypeOf(app.Entries._logger()).not.toBeAny();
 
-    void function compileOnly() {
+    compileOnly(() => {
       createModule("BadEntries", (m) => {
         // @ts-expect-error spaces are not valid entry identifiers
         m.single({ "user repo": () => 1 });
@@ -289,12 +290,12 @@ describe("public type contract (positive assertions)", () => {
         m.single({ ["propertyIsEnumerable"]: () => true });
         return m;
       });
-    };
+    });
   });
 
   it("each builder and override call registers exactly one entry", () => {
     const M = createModule("M", (m) => m.single({ a: () => 1 }).single({ b: () => 2 }));
-    void function compileOnly() {
+    compileOnly(() => {
       createModule("Discarded", (m) => {
         // @ts-expect-error two entries: the call itself fails, even with its result discarded
         m.single({ a: () => 1, b: () => 2 });
@@ -319,7 +320,7 @@ describe("public type contract (positive assertions)", () => {
           .factory({ f: (_resolver) => 1 }, { eager: true })
           .single({ z: () => 1 }),
       );
-    };
+    });
   });
 
   it("requires a single statically known, required entry name", () => {
@@ -329,50 +330,52 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf<keyof typeof app.M>().toEqualTypeOf<"count" | "label">();
     expectTypeOf(app.M.label()).toEqualTypeOf<string>();
 
-    void function compileOnly(
-      key: "left" | "right",
-      dynamic: string,
-      providers: Record<string, () => number>,
-      either: { left: () => number } | { right: () => number },
-      optional: { count?: () => number },
-      maybe: { count: () => number } | undefined,
-      untyped: any,
-    ) {
-      createModule("Invalid", (m) => {
-        m.single({ left: untyped });
-        // @ts-expect-error a computed union key becomes a string index signature
-        m.single({ [key]: () => 1 });
-        // @ts-expect-error a dynamic key would mask later entries
-        m.singleAsync({ [dynamic]: async () => 1 }).single({ label: () => "ok" });
-        // @ts-expect-error a stored index signature would expose every string as an accessor
-        m.single(providers);
-        // @ts-expect-error a union of objects can register different names
-        m.factory(either);
-        // @ts-expect-error one untyped provider cannot hide the second key
-        m.single({ left: untyped, right: () => 1 });
-        // @ts-expect-error an optional key may be absent
-        m.scoped(optional);
-        // @ts-expect-error an optional provider must not turn the value type into never
-        m.single(optional, {
-          dispose: (value: string) => {
-            value.toUpperCase();
-          },
+    compileOnly(
+      (
+        key: "left" | "right",
+        dynamic: string,
+        providers: Record<string, () => number>,
+        either: { left: () => number } | { right: () => number },
+        optional: { count?: () => number },
+        maybe: { count: () => number } | undefined,
+        untyped: any,
+      ) => {
+        createModule("Invalid", (m) => {
+          m.single({ left: untyped });
+          // @ts-expect-error a computed union key becomes a string index signature
+          m.single({ [key]: () => 1 });
+          // @ts-expect-error a dynamic key would mask later entries
+          m.singleAsync({ [dynamic]: async () => 1 }).single({ label: () => "ok" });
+          // @ts-expect-error a stored index signature would expose every string as an accessor
+          m.single(providers);
+          // @ts-expect-error a union of objects can register different names
+          m.factory(either);
+          // @ts-expect-error one untyped provider cannot hide the second key
+          m.single({ left: untyped, right: () => 1 });
+          // @ts-expect-error an optional key may be absent
+          m.scoped(optional);
+          // @ts-expect-error an optional provider must not turn the value type into never
+          m.single(optional, {
+            dispose: (value: string) => {
+              value.toUpperCase();
+            },
+          });
+          // @ts-expect-error the registration might be undefined
+          m.single(maybe);
+          // @ts-expect-error null is not a registration object
+          m.single(null);
+          // @ts-expect-error the entry must be callable
+          m.single({ count: 1 });
+          // @ts-expect-error an async registration requires a promise
+          m.singleAsync({ count: () => 1 });
+          return m;
         });
-        // @ts-expect-error the registration might be undefined
-        m.single(maybe);
-        // @ts-expect-error null is not a registration object
-        m.single(null);
-        // @ts-expect-error the entry must be callable
-        m.single({ count: 1 });
-        // @ts-expect-error an async registration requires a promise
-        m.singleAsync({ count: () => 1 });
-        return m;
-      });
-    };
+      },
+    );
   });
 
   it("rejects empty and opaque builder registrations before checking their options", () => {
-    void function compileOnly() {
+    compileOnly(() => {
       const opaque: object = { count: () => 1 };
       const hidden: {} = { count: () => 1 };
       const close = (value: string) => {
@@ -391,30 +394,32 @@ describe("public type contract (positive assertions)", () => {
         m.scoped<{}>({ count: () => 1 });
         return m;
       });
-    };
+    });
   });
 
   it("rejects callable and constructible registrations even with one visible provider", () => {
     const callable = Object.assign((): number => 0, { count: () => 1 });
     const M = createModule("M", (m) => m.single({ count: callable }));
-    void function compileOnly(
-      constructible: (new () => object) & { count: () => number },
-      abstractConstructor: (abstract new () => object) & { count: () => number },
-      mixed: typeof callable | { count: () => number },
-    ) {
-      // @ts-expect-error a function cannot be the registration object
-      createModule("Bad", (m) => m.single(callable));
-      // @ts-expect-error a constructor is a function at runtime too
-      createModule("Bad", (m) => m.scoped(constructible));
-      // @ts-expect-error abstract classes are functions at runtime too
-      createModule("Bad", (m) => m.single(abstractConstructor));
-      // @ts-expect-error one member of the union is callable
-      createModule("Bad", (m) => m.factory(mixed));
-      // @ts-expect-error overrides use the same registration object contract
-      M.override((o) => o.with(callable));
-      // @ts-expect-error a constructor cannot be an override object
-      M.override((o) => o.with(constructible));
-    };
+    compileOnly(
+      (
+        constructible: (new () => object) & { count: () => number },
+        abstractConstructor: (abstract new () => object) & { count: () => number },
+        mixed: typeof callable | { count: () => number },
+      ) => {
+        // @ts-expect-error a function cannot be the registration object
+        createModule("Bad", (m) => m.single(callable));
+        // @ts-expect-error a constructor is a function at runtime too
+        createModule("Bad", (m) => m.scoped(constructible));
+        // @ts-expect-error abstract classes are functions at runtime too
+        createModule("Bad", (m) => m.single(abstractConstructor));
+        // @ts-expect-error one member of the union is callable
+        createModule("Bad", (m) => m.factory(mixed));
+        // @ts-expect-error overrides use the same registration object contract
+        M.override((o) => o.with(callable));
+        // @ts-expect-error a constructor cannot be an override object
+        M.override((o) => o.with(constructible));
+      },
+    );
   });
 
   it("checks the provider receiver against the registration object", () => {
@@ -455,7 +460,7 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf(app.M.receiver()).toEqualTypeOf<object>();
     expectTypeOf(app.M.total()).resolves.toEqualTypeOf<number>();
 
-    void function compileOnly(unbound: (this: undefined) => undefined) {
+    compileOnly((unbound: (this: undefined) => undefined) => {
       const invalid = {
         price(this: { cents: number }) {
           return this.cents;
@@ -492,7 +497,7 @@ describe("public type contract (positive assertions)", () => {
       M.override((o) => o.with(invalid));
       // @ts-expect-error the asynchronous replacement has no cents field either
       M.override((o) => o.withAsync(invalidAsync));
-    };
+    });
   });
 
   it("accepts single-signature mocks with properties and constructors", () => {
@@ -503,7 +508,7 @@ describe("public type contract (positive assertions)", () => {
     interface ConstructableMock extends Mock {
       new (): object;
     }
-    void function compileOnly(mock: Mock, constructable: ConstructableMock) {
+    compileOnly((mock: Mock, constructable: ConstructableMock) => {
       const M = createModule("M", (m) => m.single({ count: mock }).factory({ total: constructable }));
       M.override((o) => o.with({ count: constructable }).with({ total: mock }));
       const app = createContainer({ parts: [M] });
@@ -511,7 +516,7 @@ describe("public type contract (positive assertions)", () => {
       expectTypeOf(app.M.count()).not.toBeAny();
       expectTypeOf(app.M.total()).toEqualTypeOf<number>();
       expectTypeOf(app.M.total()).not.toBeAny();
-    };
+    });
   });
 
   it("infers the resolver overload through a single-signature wrapper", () => {
@@ -525,12 +530,12 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf(app.M.count()).toEqualTypeOf<number>();
     expectTypeOf(app.M.count()).not.toBeAny();
     expectTypeOf(app.M.mock()).toEqualTypeOf<number>();
-    void function compileOnly() {
+    compileOnly(() => {
       // @ts-expect-error the last overload returns string but the resolver overload returns number
       createModule("Invalid", (m) => m.single({ count: provide }));
       // @ts-expect-error a matching overload alone cannot guarantee the override's value
       M.override((o) => o.with({ count: provide }));
-    };
+    });
   });
 
   it("rejects overloads even when their last signatures match or carry mock properties", () => {
@@ -544,7 +549,7 @@ describe("public type contract (positive assertions)", () => {
       (source: unknown): Promise<number>;
       mockClear(): this;
     }
-    void function compileOnly(repeated: RepeatedOverload, mock: AsyncMock) {
+    compileOnly((repeated: RepeatedOverload, mock: AsyncMock) => {
       // @ts-expect-error the matching final signatures hide the resolver overload
       createModule("Invalid", (m) => m.factory({ value: repeated }));
       // @ts-expect-error a mock can have multiple call signatures too
@@ -552,7 +557,7 @@ describe("public type contract (positive assertions)", () => {
       const M = createModule("M", (m) => m.singleAsync({ total: async () => 1 }));
       // @ts-expect-error the resolver selects the string overload
       M.override((o) => o.withAsync({ total: mock }));
-    };
+    });
   });
 
   it("rejects overloads even when the resolver overload returns any or never", () => {
@@ -560,12 +565,12 @@ describe("public type contract (positive assertions)", () => {
       (resolver: object): Result;
       (source: string): number;
     }
-    void function compileOnly(provide: OverloadedProvider<any>, fail: OverloadedProvider<never>) {
+    compileOnly((provide: OverloadedProvider<any>, fail: OverloadedProvider<never>) => {
       // @ts-expect-error an any return must not be mistaken for the signature marker
       createModule("Invalid", (m) => m.single({ count: provide }));
       // @ts-expect-error never is assignable to the marker but is not the marker itself
       createModule("Invalid", (m) => m.single({ count: fail }));
-    };
+    });
   });
 
   it("preserves generic return types when the provider has one known signature", () => {
@@ -581,10 +586,10 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf(app.M.value()).not.toBeAny();
     expectTypeOf(app.M.count()).toEqualTypeOf<number>();
     expectTypeOf(app.M.count()).not.toBeAny();
-    void function compileOnly<P extends () => number>(callback: P) {
+    compileOnly(<P extends () => number>(callback: P) => {
       // @ts-expect-error P may contain another overload with a different return type
       createModule("Invalid", (m) => m.single({ count: callback }));
-    };
+    });
   });
 
   it("accepts generic async overrides across lifetimes", () => {
@@ -626,7 +631,7 @@ describe("public type contract (positive assertions)", () => {
   });
 
   it("uses the resolved async value for accessors and disposers", () => {
-    void function compileOnly(nested: () => Promise<Promise<number>>, untyped: () => any) {
+    compileOnly((nested: () => Promise<Promise<number>>, untyped: () => any) => {
       const close = (value: number) => {
         value.toFixed();
       };
@@ -651,7 +656,7 @@ describe("public type contract (positive assertions)", () => {
       M.override((o) => o.withAsync({ value: nested }, { dispose: wrong }));
       // @ts-expect-error an unrelated result cannot replace a nested numeric provider
       M.override((o) => o.withAsync({ value: async () => "wrong" }));
-    };
+    });
   });
 
   it("checks generic results against the actual resolver before accepting a disposer", () => {
@@ -678,7 +683,7 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf(app.M.copy()).toEqualTypeOf<"M"[]>();
     expectTypeOf(app.M.asyncNames()).resolves.toEqualTypeOf<"M"[]>();
     expectTypeOf(app.M.wrapped()).resolves.toEqualTypeOf<"M"[]>();
-    void function compileOnly() {
+    compileOnly(() => {
       const dispose = (values: number[]) => {
         values[0]?.toFixed();
       };
@@ -688,12 +693,12 @@ describe("public type contract (positive assertions)", () => {
       createModule("Bad", (m) => m.scoped(stored, { dispose }));
       // @ts-expect-error the asynchronous result must also agree with the resolver
       createModule("Bad", (m) => m.singleAsync(storedAsync, { dispose }));
-    };
+    });
   });
 
   it("requires a visible override key of the right mode", () => {
     const M = createModule("M", (m) => m.single({ count: () => 1 }).singleAsync({ total: async () => 2 }));
-    void function compileOnly(optional: { count?: () => number }) {
+    compileOnly((optional: { count?: () => number }) => {
       const wrong: object = { count: () => "wrong" };
       const wrongAsync: object = { total: async () => "wrong" };
       // @ts-expect-error an opaque object hides the wrong return type
@@ -708,12 +713,12 @@ describe("public type contract (positive assertions)", () => {
       M.override((o) => o.with(optional));
       // @ts-expect-error an explicit empty type cannot bypass the provider check
       M.override((o) => o.with<{}>({ count: () => "wrong" }));
-    };
+    });
   });
 
   it("requires a key and checks override disposers for untyped and throwing providers", () => {
     const M = createModule("M", (m) => m.single({ count: () => 1 }).singleAsync({ total: async () => 2 }));
-    void function compileOnly(untyped: any, optional: { count?: any }, optionalAsync: { total?: any }) {
+    compileOnly((untyped: any, optional: { count?: any }, optionalAsync: { total?: any }) => {
       // @ts-expect-error the registration may have no own key
       createModule("Invalid", (m) => m.single(optional));
       // @ts-expect-error the replacement key is optional
@@ -727,7 +732,7 @@ describe("public type contract (positive assertions)", () => {
       };
       // @ts-expect-error a throwing provider still takes the original entry's disposer
       M.override((o) => o.with({ count: fail }, { dispose: (_value: string) => {} }));
-    };
+    });
   });
 
   it("checks override options when a function returns any", () => {
@@ -737,7 +742,7 @@ describe("public type contract (positive assertions)", () => {
         .factory({ fresh: () => 1 })
         .singleAsync({ total: async () => 1 }),
     );
-    void function compileOnly() {
+    compileOnly(() => {
       const provide = (_resolver: unknown) => JSON.parse("1");
       const provideAsync = async (_resolver: unknown) => JSON.parse("1");
       const dispose = (value: string) => {
@@ -759,7 +764,7 @@ describe("public type contract (positive assertions)", () => {
       M.override((o) => o.withAsync({ total: provideAsync }, { dispose }));
       // @ts-expect-error a factory cannot be eager
       M.override((o) => o.with({ fresh: provide }, { eager: true }));
-    };
+    });
   });
 
   it("checks typed disposers after inferring resolver-dependent providers", () => {
@@ -792,7 +797,7 @@ describe("public type contract (positive assertions)", () => {
     expectTypeOf(app.M.total()).resolves.toEqualTypeOf<number>();
     expectTypeOf(app.M.total()).resolves.not.toBeAny();
 
-    void function compileOnly() {
+    compileOnly(() => {
       createModule("Invalid", (m) =>
         m
           .single({ seed: () => 1 })
@@ -803,7 +808,7 @@ describe("public type contract (positive assertions)", () => {
       M.override((o) => o.withAsync({ total: async (r) => r.M.count() }, { eager: true }));
       // @ts-expect-error override disposers must still accept the registered value
       M.override((o) => o.with({ count: (r) => r.M.seed() }, { dispose: (_value: string) => {} }));
-    };
+    });
   });
 
   it("each lifetime takes only its own options, on the builder and on overrides", () => {
@@ -870,7 +875,7 @@ describe("public type contract (positive assertions)", () => {
         ),
     );
 
-    void function compileOnly() {
+    compileOnly(() => {
       createModule("BadOptions", (m) => {
         // @ts-expect-error a factory never disposes what it handed out: no dispose
         m.factory({ f: openDb }, { dispose: () => {} });
@@ -890,7 +895,7 @@ describe("public type contract (positive assertions)", () => {
       Infra.override((o) => o.with({ tx: openDb }, { eager: true }));
       // @ts-expect-error disposeUnclaimed is factory-only
       Infra.override((o) => o.with({ pool: openDb }, { disposeUnclaimed: () => {} }));
-    };
+    });
   });
 
   it("isFrameworkError narrows like instanceof DIError", () => {

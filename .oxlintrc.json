@@ -15,9 +15,7 @@
     "no-plusplus": ["error", { "allowForLoopAfterthoughts": true }],
     // Misses private methods called on another instance. The compiler's
     // noUnusedLocals checks unused private members with type information.
-    "no-unused-private-class-members": "off",
-    // Compile-only tests are written as void function expressions.
-    "typescript/no-meaningless-void-operator": "off"
+    "no-unused-private-class-members": "off"
   },
   "overrides": [
     {

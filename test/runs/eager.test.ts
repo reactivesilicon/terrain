@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DisposedContainerError, type FactoryDefinitionOptions } from "../../src";
-import { delay } from "../helpers";
+import { compileOnly, delay } from "../helpers";
 import { Container, createAsyncToken, createModule, createSyncToken } from "../internal-api";
 
 describe("eager start", () => {
@@ -128,14 +128,14 @@ describe("eager start", () => {
     const F = createSyncToken<number>("egF");
     const S = createSyncToken<number>("egS");
     // Never executed — typecheck:test fails if eager leaks beyond singletons.
-    void function compileOnly() {
+    compileOnly(() => {
       createModule((m) => {
         // @ts-expect-error factories cache nothing; eager is meaningless
         m.factory(F, () => 1, { eager: true });
         // @ts-expect-error "eager scoped" has no scope to construct into
         m.scoped(S, () => 1, { eager: true });
       });
-    };
+    });
     expect(true).toBeTruthy();
   });
 });

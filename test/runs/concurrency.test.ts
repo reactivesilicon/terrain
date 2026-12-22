@@ -1038,7 +1038,9 @@ describe("concurrency: disposal coordination", () => {
     root.load(
       createModule((m) => {
         m.scoped(T!, () => ({}), {
-          dispose: async () => void (await Promise.all([scopeC!.dispose(), scopeD!.dispose()])),
+          dispose: async () => {
+            await Promise.all([scopeC!.dispose(), scopeD!.dispose()]);
+          },
         });
         m.scoped(C!, () => ({}), { dispose: () => scopeE!.dispose() });
         m.scoped(D!, () => ({}), { dispose: () => scopeE!.dispose() });

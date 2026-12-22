@@ -145,8 +145,8 @@ async function asyncProviders() {
   const connectionModule = createModule((module) => {
     module.singleAsync(
       ConnectionToken,
-      async (resolver: AsyncResolver) => {
-        void resolver; // async providers receive an AsyncResolver — r.get() and r.getAsync() both available
+      async (_resolver: AsyncResolver) => {
+        // async providers receive an AsyncResolver — r.get() and r.getAsync() both available
         await new Promise((res) => setTimeout(res, 10)); // simulate connect()
         return { ping: () => "pong" };
       },

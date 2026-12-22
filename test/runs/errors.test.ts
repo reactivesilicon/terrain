@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { compileOnly } from "../helpers";
 import { Container, createAsyncToken, createModule, createSyncToken, isAsyncToken } from "../internal-api";
 import {
   type AsyncResolver,
@@ -162,7 +163,7 @@ describe("errors: guardrails", () => {
     const S = createSyncToken<number>("brandSync");
     const A = createAsyncToken<number>("brandAsync");
     // Never executed — typecheck:test fails if any of these stops being an error.
-    void function compileOnly(c: Container, sync: SyncResolver, async: AsyncResolver) {
+    compileOnly((c: Container, sync: SyncResolver, async: AsyncResolver) => {
       // @ts-expect-error get() rejects async tokens
       c.get(A);
       // @ts-expect-error a sync resolver's get() rejects async tokens
@@ -196,7 +197,7 @@ describe("errors: guardrails", () => {
         // @ts-expect-error async builder methods reject sync tokens
         m.scopedAsync(S, async () => 1);
       });
-    };
+    });
     // has() accepts both kinds — must compile without error.
     const c = new Container();
     expect(c.has(S)).toBe(false);

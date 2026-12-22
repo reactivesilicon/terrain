@@ -23,3 +23,6 @@ export function createGate(): { opened: Promise<void>; open: () => void } {
   const opened = new Promise<void>((resolve) => (open = resolve));
   return { opened, open };
 }
+
+/** Typechecked by `typecheck:test`, never executed. */
+export function compileOnly(_check: (...args: never[]) => unknown): void {}

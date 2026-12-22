@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/no-meaningless-void-operator -- void marks property reads that only trigger a type error */
 import { describe, expect, it } from "vitest";
 
 import {
@@ -10,7 +11,7 @@ import {
 } from "../../src";
 import { createContainer, createModule } from "../../src";
 import { RESERVED_ENTRY_NAMES, RESERVED_MODULE_NAMES } from "../../src/validations/name-validations";
-import { createGate, delay } from "../helpers";
+import { compileOnly, createGate, delay } from "../helpers";
 
 interface Logger {
   log(msg: string): string;
@@ -700,13 +701,13 @@ describe("named modules (spike)", () => {
   });
 
   it("compile-time: reserved view-method module names are rejected; other identifiers allowed", () => {
-    void function compileOnly() {
+    compileOnly(() => {
       createModule("infra", (m) => m.single({ x: () => 1 }));
       // @ts-expect-error 'start' is a reserved view-method name
       createModule("start", (m) => m.single({ x: () => 1 }));
       // @ts-expect-error 'dispose' is a reserved view-method name
       createModule("dispose", (m) => m.single({ x: () => 1 }));
-    };
+    });
     expect(true).toBe(true);
   });
 
@@ -1034,7 +1035,7 @@ describe("named modules (spike)", () => {
     const Mod = createModule("Mod", (m) =>
       m.single({ count: () => 1 }).singleAsync({ db: async (): Promise<Db> => ({ ping: () => "p" }) }),
     );
-    void function compileOnly() {
+    compileOnly(() => {
       Mod.override((o) =>
         o
           // @ts-expect-error unknown entry cannot be overridden
@@ -1044,7 +1045,7 @@ describe("named modules (spike)", () => {
           // @ts-expect-error async entries need withAsync
           .with({ db: () => ({ ping: () => "p" }) }),
       );
-    };
+    });
     expect(true).toBe(true);
   });
 
@@ -1055,7 +1056,7 @@ describe("named modules (spike)", () => {
         .singleAsync({ db: async (): Promise<Db> => ({ ping: () => "pong" }) }),
     );
     // Never executed — typecheck:test fails if any of these stops erroring.
-    void function compileOnly() {
+    compileOnly(() => {
       createModule("T1", (m) =>
         m
           .single({
@@ -1096,7 +1097,7 @@ describe("named modules (spike)", () => {
       // @ts-expect-error unknown module namespace
       void app.Nope;
       void bad;
-    };
+    });
     expect(true).toBe(true);
   });
 
