@@ -4,16 +4,20 @@
 
 ## Where things stand
 
-The latest published release is **terrain v1.3.0**
+The latest published release is **terrain v1.4.0**
 
 - npm package: **`terrain-di`**; the bare name `terrain` is squatted.
 - GitHub Releases is the changelog channel; `CHANGELOG.md` was deliberately removed.
 - `src/index.ts` exports the composition layer, the errors the public API can throw, and the option/disposer types. Tokens, the raw `Container`, the kernel `ModuleBuilder`, and the engine-only errors are internal implementation details reachable only by deep imports.
 - `README.md` documents the composition API as the primary API.
 
-## Unreleased
+## The 1.4.0 release
 
-- **Entries registered as object keys; go-to-definition reaches the registration** (breaking): every builder and override method now takes `({ name: provider }, options?)` instead of `(name, provider, options?)`. A string literal type has no source location, so "go to definition" on an accessor (`app.Infra.logger`, `r.Infra.logger`, a scope view's) used to land on a mapped type; an object key is a declaration, and the accessor types now carry it through: they are mapped over the registration object itself (`ModuleEntriesOf`), and the sync/async accessor filtering goes through `Pick` (a mapped type over a filtered key union drops declarations). Pinned by `test/runs/editor-support.test.ts`, which asks TypeScript's language service for each accessor's definition in `test/fixtures/go-to-definition.ts`. Every compile-time check stays (identifier and reserved names, in-module ordering, the sync/async split, per-lifetime options, typed `dispose`, override name/value/mode checks); one editor-facing cost below.
+Kept as a minor version on purpose, like 1.3.0, although the registration syntax and the reserved entry names are breaking.
+
+- **TypeScript 5.7 is the minimum for consumers**: on 5.0–5.6, some providers lose their contextual resolver type (`scoped({ repo: (r) => ({ log: r.Infra.logger() }) })` reports TS7006), a result of the object-key registration below. Checked on 2026-12-22 against the packed artifact with 5.7, 5.8, 5.9, 6.0, 7.0 and 7.1.
+- **Less memory per scope**: the lifecycle lock and the dependency graphs are allocated once per container tree instead of being looked up through the root, which saves 14.4% per live scope in Node 24 benchmarks. Container and scope views also reuse their freshly built namespaces instead of copying them.
+- **Entries registered as object keys; go-to-definition reaches the registration** (breaking): every builder and override method now takes `({ name: provider }, options?)` instead of `(name, provider, options?)`. A string literal type has no source location, so "go to definition" on an accessor (`app.Infra.logger`, `r.Infra.logger`, a scope view's) used to land on a mapped type; an object key is a declaration, and the accessor types now carry it through: they are mapped over the registration object itself (`ModuleEntriesOf`), and the sync/async accessor filtering goes through `Pick` (a mapped type over a filtered key union drops declarations). Pinned by `test/runs/editor-support.test.ts`, which asks the compiler's language server for each accessor's definition in `test/fixtures/go-to-definition.ts`. Every compile-time check stays (identifier and reserved names, in-module ordering, the sync/async split, per-lifetime options, typed `dispose`, override name/value/mode checks); one editor-facing cost below.
   - **One entry per call**: any check over all of the entry object's keys that TypeScript evaluates while inferring the object stops it from typing the provider's resolver, so the check sits in a rest parameter after the entry object (`OptionsForOneEntry`).
     - _Several entries_ require a `never` argument, so the call itself fails even if discarded. The check counts keys across unions and rejects string index signatures. A mapped constraint requires the key to be present.
     - _Zero entries_ and registrations typed as `{}` or `object` fail at compile time on both builders and overrides. The builder's `object` constraint distinguishes the first pass of resolver inference from an explicitly empty registration.
@@ -119,11 +123,11 @@ npm pack --dry-run
 npm view terrain-di version
 ```
 
-Observed results for 1.3.0 (2026-10-08, `develop` at `c55723b` plus the README pointer fix):
+Observed results for 1.4.0 (2026-12-22):
 
 - `bun run quality`: passed.
-- Tests: **259 passed, 1 skipped** across **18 files** (1 skipped file) with coverage gates met.
-- Coverage summary: statements 100%, branches 99.34%, functions 100%, lines 100%.
+- Tests: **328 passed, 1 skipped** across **20 files** (1 skipped file) with coverage gates met.
+- Coverage summary: statements 100%, branches 99.36%, functions 100%, lines 100%.
 - `bun run build`: passed; generates `dist/index.js` (imports only `node:async_hooks`) and `dist/index.d.ts` (no Node type references).
 - `npm pack --dry-run`: exactly `LICENSE`, `README.md`, `dist/index.js`, `dist/index.d.ts`, `package.json`.
 
@@ -148,7 +152,7 @@ These are not current release blockers unless the maintainer decides otherwise:
 - **Module unload/hot-swap at the composition layer**: currently out of scope; `createContainer` is static composition.
 - **Module-name aliasing**: only likely to matter if a third-party module ecosystem emerges.
 - **Optional resolution**: no `getOrNull`-style API.
-- **Generic inference through a used module, TypeScript 7.1**: matching a module against `ReturnType<typeof makeModule<infer T>>` gives `unknown` when `T` is reachable only through the resolver of a module in `uses`. TypeScript 6.0 and 7.0 infer `T`; 7.1.2 and the 7.2 nightly of 2026-12-17 do not, and tsrs matches them. A `@ts-expect-error` in `types.test.ts` marks it and will fail once inference works again. The cause has not been found.
+- **Generic inference through a used module, TypeScript 7.1**: matching a module against `ReturnType<typeof makeModule<infer T>>` gives `unknown` when `T` is reachable only through the resolver of a module in `uses`. TypeScript 6.0 and 7.0 infer `T`; 7.1.2 and the 7.2 nightly of 2026-12-17 do not, and tsrs matches them. A `@ts-expect-error` in `types.test.ts` marks it and will fail once inference works again. Upstream: [microsoft/TypeScript#64757](https://github.com/microsoft/TypeScript/issues/64757), with a proposed fix in #65077; both open on 2026-12-22.
 - **Engine wait-for graph**: ~~the v1 coalesced async cycle deadlock remains an engine-level future item~~ — **resolved in 1.2.0** (see release notes): a root-level dependency graph turns the concurrent async cycle into a thrown `CircularDependencyError` instead of a hang. It is conservative by contract — `resolver.getAsync(T)` inside a provider counts as a dependency on T whether or not awaited — so it can reject fire-and-forget/`Promise.race` provider patterns. The composition layer's typed API makes those cycles unwritable in normal use; the graph hardens the raw engine surface.
 - **Zero-cast accessor typing**: the composition builder still has one documented type-erasure seam (the module builder's phantom-builder cast in `composition.ts`; the override builder is typed by its interface, without a cast); full zero-cast typing is a possible future cleanup.
 - **Broader disposal-error hook**: `onDisposeError` observes failures no caller can receive (unclaimed instances, disposals started by a disposer); a hook that also observes normal `dispose()` failures, which already reject to their caller, was considered and deferred.

@@ -20,6 +20,8 @@ Or with npm:
 npm install terrain-di
 ```
 
+Requires TypeScript 5.7 or newer. With older versions, some providers lose the type of their resolver.
+
 ## Contents
 
 - [Why terrain?](#why-terrain)
