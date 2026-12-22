@@ -3,7 +3,8 @@ import { defineConfig } from "tsdown";
 export default defineConfig({
   entry: ["src/index.ts"],
   format: ["esm"],
-  dts: true,
+  // tsdown only auto-selects generators from the `typescript` package.
+  dts: { generator: "tsrs" },
   target: "es2022",
   platform: "node",
   clean: true,

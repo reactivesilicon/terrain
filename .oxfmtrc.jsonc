@@ -4,12 +4,12 @@
   "bracketSameLine": false,
   "bracketSpacing": true,
   "endOfLine": "lf",
-  "experimentalSortImports": {
+  "sortImports": {
     "ignoreCase": true,
     "newlinesBetween": true,
     "order": "asc",
   },
-  "experimentalSortPackageJson": true,
+  "sortPackageJson": true,
   "jsxSingleQuote": false,
   "printWidth": 120,
   "quoteProps": "as-needed",

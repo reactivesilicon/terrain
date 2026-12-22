@@ -1,5 +1,9 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true
+  },
   "rules": {
     "typescript/consistent-type-definitions": "off",
     "no-warning-comments": "off",
@@ -8,6 +12,21 @@
     "class-methods-use-this": "off",
     "unicorn/prefer-ternary": "off",
     "promise/prefer-await-to-then": "off",
-    "no-plusplus": ["error", { "allowForLoopAfterthoughts": true }]
-  }
+    "no-plusplus": ["error", { "allowForLoopAfterthoughts": true }],
+    // Misses private methods called on another instance. The compiler's
+    // noUnusedLocals checks unused private members with type information.
+    "no-unused-private-class-members": "off",
+    // Compile-only tests are written as void function expressions.
+    "typescript/no-meaningless-void-operator": "off"
+  },
+  "overrides": [
+    {
+      "files": ["test/**"],
+      "rules": {
+        // Tests detach builder methods and stringify tokens on purpose.
+        "typescript/unbound-method": "off",
+        "typescript/no-base-to-string": "off"
+      }
+    }
+  ]
 }

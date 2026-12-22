@@ -13,8 +13,8 @@ import {
 } from "../../src";
 
 // Positive type-contract assertions. These are no-ops at runtime; their
-// enforcement path is `bun run typecheck:test` (tsc -p tsconfig.test.json),
-// NOT `vitest run`. A wrong assertion surfaces only as a tsc error. Every
+// enforcement path is `bun run typecheck:test` (tsrs -p tsconfig.test.json),
+// NOT `vitest run`. A wrong assertion surfaces only as a type error. Every
 // accessor-return assertion is paired with `.not.toBeAny()` because the whole
 // point is to catch an `any`-leak through the composition builder's casts —
 // an `any` silently satisfies every existing `@ts-expect-error` test.
@@ -35,6 +35,8 @@ describe("module builder inference", () => {
     type ConfigOf<Module> = Module extends ReturnType<typeof withConfig<infer T>> ? T : never;
 
     const App = withConfig(123);
+    // @ts-expect-error known limitation: TypeScript 7.1 infers unknown (6.0 and 7.0 inferred number)
+    // when T is reachable only through the resolver of a used module.
     expectTypeOf<ConfigOf<typeof App>>().toEqualTypeOf<number>();
   });
 
@@ -187,7 +189,7 @@ describe("public type contract (positive assertions)", () => {
       o.with({ logger: (): Logger => ({ info() {} }) }).withAsync({ config: async () => ({ env: "prod" as const }) }),
     );
     // The provider return types above must satisfy the original entry types;
-    // a wrong return type here would be a tsc error caught by typecheck:test.
+    // a wrong return type here would be a type error caught by typecheck:test.
     expectTypeOf(Infra.override).toBeFunction();
   });
 

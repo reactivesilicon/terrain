@@ -175,7 +175,7 @@ describe("errors: guardrails", () => {
       async.get(S);
       void async.getAsync(A);
       // @ts-expect-error getAsync() rejects sync tokens
-      c.getAsync(S);
+      void c.getAsync(S);
       // @ts-expect-error inject() rejects async tokens
       c.inject(A);
       // @ts-expect-error injectAsync() rejects sync tokens

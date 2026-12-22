@@ -1,27 +1,25 @@
-import type ts from "typescript";
 import { expect } from "vitest";
 
-export function expectEntryRename(
-  languageService: ts.LanguageService,
+import type { LanguageServer } from "./language-server";
+
+export async function expectEntryRename(
+  languageServer: LanguageServer,
   entryName: string,
-  references: [fileName: string, snippet: string][],
+  references: [fileName: string, source: string, snippet: string][],
 ) {
-  const program = languageService.getProgram()!;
-  const expectedEdits = references.map(([fileName, snippet]) => {
-    const source = program.getSourceFile(fileName)!.text;
+  const newText = "renamedEntry";
+  const expectedEdits = references.map(([fileName, source, snippet]) => {
     const snippetStart = source.indexOf(snippet);
     expect(snippetStart, snippet).toBeGreaterThanOrEqual(0);
     expect(source.lastIndexOf(snippet), snippet).toBe(snippetStart);
     expect(snippet).toContain(entryName);
     const start = snippetStart + snippet.indexOf(entryName);
-    return { fileName, textSpan: { start, length: entryName.length } };
+    return { fileName, start, length: entryName.length, newText };
   });
 
-  for (const { fileName, textSpan } of expectedEdits) {
-    const renameInfo = languageService.getRenameInfo(fileName, textSpan.start, {});
-    expect(renameInfo).toMatchObject({ canRename: true, triggerSpan: textSpan });
-    const locations = languageService.findRenameLocations(fileName, textSpan.start, false, false, {});
-    const actualEdits = locations?.map(({ fileName, textSpan }) => ({ fileName, textSpan }));
+  for (const { fileName, start, length } of expectedEdits) {
+    expect(await languageServer.renameTarget(fileName, start)).toEqual({ fileName, start, length });
+    const actualEdits = await languageServer.renameEdits(fileName, start, newText);
     expect(actualEdits).toHaveLength(expectedEdits.length);
     expect(actualEdits).toEqual(expect.arrayContaining(expectedEdits));
   }

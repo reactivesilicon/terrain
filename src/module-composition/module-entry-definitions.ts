@@ -166,6 +166,6 @@ export function bundleModuleEntryDefinitionWithToken(
 
     /* v8 ignore next -- unreachable: ModuleEntryDefinition.mode is exhausted by TokenModes.Sync and TokenModes.Async. */
     default:
-      throw new Error(`Invalid token mode for entry ${entryDefinition} in module ${moduleName}`);
+      throw new Error(`Invalid token mode for entry ${tokenDescription}`);
   }
 }

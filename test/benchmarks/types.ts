@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
-const compiler = join(repositoryRoot, "node_modules/typescript/bin/tsc");
+const compiler = join(repositoryRoot, "node_modules/tsrs/bin/tsrs");
 const rounds = Number(process.env.MEASURE_ROUNDS ?? 3);
 if (!Number.isSafeInteger(rounds) || rounds < 1) throw new Error("MEASURE_ROUNDS must be a positive integer");
 

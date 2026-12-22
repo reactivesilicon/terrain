@@ -1,6 +1,6 @@
 # terrain — project status
 
-> Maintainer notes. Updated 2026-12-20, branch `develop`.
+> Maintainer notes. Updated 2026-12-22, branch `develop`.
 
 ## Where things stand
 
@@ -138,7 +138,7 @@ Before publishing:
 - `examples/public-api-usage.ts`: composition-first public API example with class-based logger/repository/use-case wiring, scopes, async config, and overrides.
 - `examples/engine.ts`: deep-import reference for the internal token kernel. This is advanced/internal documentation, not the package entrypoint story.
 
-Both examples are typechecked (`tsc -p examples/tsconfig.json`, part of `typecheck:all`) and run in CI. There is no `examples/module-composition.ts` in the current tree.
+Both examples are typechecked (`tsrs -p examples/tsconfig.json`, part of `typecheck:all`) and run in CI. There is no `examples/module-composition.ts` in the current tree.
 
 ## Deferred / open
 
@@ -148,6 +148,7 @@ These are not current release blockers unless the maintainer decides otherwise:
 - **Module unload/hot-swap at the composition layer**: currently out of scope; `createContainer` is static composition.
 - **Module-name aliasing**: only likely to matter if a third-party module ecosystem emerges.
 - **Optional resolution**: no `getOrNull`-style API.
+- **Generic inference through a used module, TypeScript 7.1**: matching a module against `ReturnType<typeof makeModule<infer T>>` gives `unknown` when `T` is reachable only through the resolver of a module in `uses`. TypeScript 6.0 and 7.0 infer `T`; 7.1.2 and the 7.2 nightly of 2026-12-17 do not, and tsrs matches them. A `@ts-expect-error` in `types.test.ts` marks it and will fail once inference works again. The cause has not been found.
 - **Engine wait-for graph**: ~~the v1 coalesced async cycle deadlock remains an engine-level future item~~ — **resolved in 1.2.0** (see release notes): a root-level dependency graph turns the concurrent async cycle into a thrown `CircularDependencyError` instead of a hang. It is conservative by contract — `resolver.getAsync(T)` inside a provider counts as a dependency on T whether or not awaited — so it can reject fire-and-forget/`Promise.race` provider patterns. The composition layer's typed API makes those cycles unwritable in normal use; the graph hardens the raw engine surface.
 - **Zero-cast accessor typing**: the composition builder still has one documented type-erasure seam (the module builder's phantom-builder cast in `composition.ts`; the override builder is typed by its interface, without a cast); full zero-cast typing is a possible future cleanup.
 - **Broader disposal-error hook**: `onDisposeError` observes failures no caller can receive (unclaimed instances, disposals started by a disposer); a hook that also observes normal `dispose()` failures, which already reject to their caller, was considered and deferred.
@@ -156,11 +157,14 @@ These are not current release blockers unless the maintainer decides otherwise:
 
 - Test runner: Vitest via `bun run test`; `bun test` is not the configured runner.
 - Full gate: `bun run quality` = oxlint + oxfmt + typechecks (`typecheck:all` = source + test + examples) + coverage-gated Vitest.
-- Build: `bun run build` via `tsdown`.
+- Compiler: [`tsrs`](https://github.com/oxc-project/tsrs) 7.1, the Oxc port of TypeScript 7.1; the `typescript` package is not installed. Its minor version follows TypeScript's, so the range is `~7.1.0`.
+- Lint: oxlint with type-aware rules, run by the `tsrs-lint` binary that ships with `tsrs`. Warnings fail the gate.
+- Build: `bun run build` via `tsdown`. Declarations come from its `tsrs` generator, which tsdown still labels experimental.
+- Editor tests (`editor-support`, `declaration-emit`) drive `tsrs --lsp` through `test/language-server.ts`, because the compiler's JavaScript API has no go-to-definition or rename.
 - Run `bun run bench:types` to benchmark generated consumers against a temporary build of the bundled declarations.
-  Each sample runs `tsc --extendedDiagnostics` in a fresh Node process. The table subtracts the import-only median
+  Each sample runs `tsrs --extendedDiagnostics` in a fresh Node process. The table subtracts the import-only median
   from each measurement. Memory is the compiler's reported heap usage. Compare ranges on the same machine and
-  toolchain. Use `MEASURE_ROUNDS=5 bun run bench:types` for more samples than the default three.
+  toolchain; results from before the move to tsrs are not comparable. Use `MEASURE_ROUNDS=5 bun run bench:types` for more samples than the default three.
 - Fuzzers print `TEST_SEED` for replay:
   - `test/runs/stress.test.ts`
   - `test/runs/stress-module-composition.test.ts`

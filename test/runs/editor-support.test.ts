@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { expectEntryRename } from "../expect-entry-rename";
+import { LanguageServer } from "../language-server";
 
 const fixturePath = resolve(__dirname, "../fixtures/go-to-definition.ts");
 const fixtureText = readFileSync(fixturePath, "utf8");
@@ -24,26 +24,15 @@ M.override((o) => o.with({ logger: () => ({ /*logger*/ }) }));
 M.override((o) => o.withAsync({ database: async () => ({ /*database*/ }) }));
 `;
 
-const languageService = ts.createLanguageService({
-  getScriptFileNames: () => [fixturePath, completionsPath],
-  getScriptVersion: () => "1",
-  getScriptSnapshot: (fileName) => {
-    const text = fileName === completionsPath ? completionsText : ts.sys.readFile(fileName);
-    return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
-  },
-  getCurrentDirectory: () => process.cwd(),
-  getCompilationSettings: () => ({
-    strict: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    types: [],
-  }),
-  getDefaultLibFileName: (options) => ts.getDefaultLibFilePath(options),
-  fileExists: (fileName) => fileName === completionsPath || ts.sys.fileExists(fileName),
-  readFile: ts.sys.readFile,
-  readDirectory: ts.sys.readDirectory,
+let languageServer: LanguageServer;
+
+beforeAll(async () => {
+  languageServer = await LanguageServer.start(resolve(__dirname, "../.."));
+  languageServer.open(fixturePath, fixtureText);
+  languageServer.open(completionsPath, completionsText);
 });
+
+afterAll(() => languageServer?.stop());
 
 const markedLines = fixtureText
   .split("\n")
@@ -52,62 +41,61 @@ const markedLines = fixtureText
 
 const overrideLines = [...fixtureText.matchAll(/^.*\/\/ override key: (\w+)$/gm)];
 
-function expectRegistration(position: number, entryName: string) {
+async function expectRegistration(position: number, entryName: string) {
   const registration = fixtureText.indexOf(`{ ${entryName}:`);
   expect(registration).toBeGreaterThanOrEqual(0);
-  const definitions = languageService.getDefinitionAtPosition(fixturePath, position) ?? [];
-  expect(definitions).toHaveLength(1);
-  expect(definitions[0]!.fileName).toBe(fixturePath);
-  expect(definitions[0]!.textSpan.start).toBe(registration + 2);
+  expect(await languageServer.definitions(fixturePath, position)).toEqual([
+    { fileName: fixturePath, start: registration + 2, length: entryName.length },
+  ]);
 }
 
 describe("go-to-definition on accessors", () => {
-  it("the fixture has marked accessors and no type errors", () => {
+  it("the fixture has marked accessors and no type errors", async () => {
     expect(markedLines.length).toBe(9);
     expect(overrideLines).toHaveLength(2);
-    expect(languageService.getSemanticDiagnostics(fixturePath)).toEqual([]);
+    expect(await languageServer.diagnosticMessages(fixturePath)).toEqual([]);
   });
 
   it.each(markedLines.map((match) => [match[2]!, match[3]!, match[0]!] as const))(
     "%s() lands on the registration of %s",
-    (accessorName, registeredEntry, markedLine) => {
+    async (accessorName, registeredEntry, markedLine) => {
       const position = fixtureText.indexOf(markedLine) + markedLine.lastIndexOf(`.${accessorName}(`) + 1;
-      expectRegistration(position, registeredEntry);
+      await expectRegistration(position, registeredEntry);
     },
   );
 
   it.each(overrideLines.map((match) => [match[1]!, match[0]!] as const))(
     "the override key %s lands on the entry it replaces",
-    (entryName, overrideLine) => {
+    async (entryName, overrideLine) => {
       const position = fixtureText.indexOf(overrideLine) + overrideLine.indexOf(`{ ${entryName}:`) + 2;
-      expectRegistration(position, entryName);
+      await expectRegistration(position, entryName);
     },
   );
 });
 
 describe("entry rename", () => {
-  it("links the registration, imported accessor, view and override without renaming a returned property", () => {
-    expectEntryRename(languageService, "logger", [
-      [fixturePath, "single({ logger:"],
-      [fixturePath, "r.Infra.logger()"],
-      [fixturePath, "app.Infra.logger()"],
-      [fixturePath, "with({ logger:"],
+  it("links the registration, imported accessor, view and override without renaming a returned property", async () => {
+    await expectEntryRename(languageServer, "logger", [
+      [fixturePath, fixtureText, "single({ logger:"],
+      [fixturePath, fixtureText, "r.Infra.logger()"],
+      [fixturePath, fixtureText, "app.Infra.logger()"],
+      [fixturePath, fixtureText, "with({ logger:"],
     ]);
   });
 
-  it("links an async registration, imported accessor and override", () => {
-    expectEntryRename(languageService, "database", [
-      [fixturePath, "singleAsync({ database:"],
-      [fixturePath, "r.Infra.database()"],
-      [fixturePath, "withAsync({ database:"],
+  it("links an async registration, imported accessor and override", async () => {
+    await expectEntryRename(languageServer, "database", [
+      [fixturePath, fixtureText, "singleAsync({ database:"],
+      [fixturePath, fixtureText, "r.Infra.database()"],
+      [fixturePath, fixtureText, "withAsync({ database:"],
     ]);
   });
 
-  it("links a scoped registration to its own module's accessor and the scope view", () => {
-    expectEntryRename(languageService, "repository", [
-      [fixturePath, "scoped({ repository:"],
-      [fixturePath, "r.Data.repository()"],
-      [fixturePath, "app.scope().Data.repository()"],
+  it("links a scoped registration to its own module's accessor and the scope view", async () => {
+    await expectEntryRename(languageServer, "repository", [
+      [fixturePath, fixtureText, "scoped({ repository:"],
+      [fixturePath, fixtureText, "r.Data.repository()"],
+      [fixturePath, fixtureText, "app.scope().Data.repository()"],
     ]);
   });
 });
@@ -116,21 +104,17 @@ describe("override completions", () => {
   it.each([
     ["with", ["cfg", "logger"]],
     ["withAsync", ["database"]],
-  ])("%s offers the module's entries of its mode", (method, entryNames) => {
+  ])("%s offers the module's entries of its mode", async (method, entryNames) => {
     const position = completionsText.indexOf(`/*${method}*/`);
-    const completions = languageService.getCompletionsAtPosition(completionsPath, position, {});
-    const offered = (completions?.entries ?? [])
-      .filter((entry) => entry.kind === ts.ScriptElementKind.memberVariableElement)
-      .map((entry) => entry.name);
+    const offered = await languageServer.completionNames(completionsPath, position);
     expect(offered.sort()).toEqual(entryNames);
   });
 
   it.each([
     ["logger", "info"],
     ["database", "read"],
-  ])("offers only the resolved value's properties inside the %s provider", (entry, property) => {
+  ])("offers only the resolved value's properties inside the %s provider", async (entry, property) => {
     const position = completionsText.indexOf(`/*${entry}*/`);
-    const completions = languageService.getCompletionsAtPosition(completionsPath, position, {});
-    expect(completions?.entries.map((item) => item.name)).toEqual([property]);
+    expect(await languageServer.completionNames(completionsPath, position)).toEqual([property]);
   });
 });
