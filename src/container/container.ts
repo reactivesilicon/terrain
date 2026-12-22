@@ -350,6 +350,7 @@ export class Container implements ResolutionHost, WaitForGraphHost {
     }
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called on the owner container
   private resolveSingletonSync<T>(token: Token<T>, definition: SyncDefinition<T>, chain: ResolutionFrame[]): T {
     const cached = this.resolutionCache.getSyncInstance(InstanceKinds.Singleton, token);
     if (cached.has) return cached.value;
@@ -652,6 +653,7 @@ export class Container implements ResolutionHost, WaitForGraphHost {
     return false;
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called on other containers
   private *disposalsAwaitedWithinSubtree(): Generator<Container> {
     for (const run of this.unfinishedDisposerRuns) yield* run.disposalsBeingAwaited;
     for (const child of this.children) yield* child.disposalsAwaitedWithinSubtree();

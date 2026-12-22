@@ -12,10 +12,7 @@
     "class-methods-use-this": "off",
     "unicorn/prefer-ternary": "off",
     "promise/prefer-await-to-then": "off",
-    "no-plusplus": ["error", { "allowForLoopAfterthoughts": true }],
-    // Misses private methods called on another instance. The compiler's
-    // noUnusedLocals checks unused private members with type information.
-    "no-unused-private-class-members": "off"
+    "no-plusplus": ["error", { "allowForLoopAfterthoughts": true }]
   },
   "overrides": [
     {
